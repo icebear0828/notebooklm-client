@@ -11,6 +11,7 @@ import { join } from 'node:path';
 import type { Page } from 'puppeteer-core';
 import { NB_RPC, NB_URLS } from './rpc-ids.js';
 import { parseEnvelopes } from './boq-parser.js';
+import { getHomeDir } from './paths.js';
 import { humanSleep } from './utils/humanize.js';
 import type { NotebookRpcSession } from './types.js';
 
@@ -27,6 +28,25 @@ export type RpcCaller = (
 export interface DownloadDeps {
   session: NotebookRpcSession;
   proxy?: string;
+  /** Maximum retry attempts when CDN returns transient HTML (default: 10). */
+  maxRetries?: number;
+  /** Retry backoff calculator in milliseconds (default: attempt => attempt * 10_000). */
+  retryDelayMs?: (attempt: number) => number;
+  /** Override diagnostic HTML dump directory (default: `<NOTEBOOKLM_HOME>/diagnostics`). */
+  diagnosticsDir?: string;
+}
+
+export type DownloadHtmlCategory =
+  | 'auth'
+  | 'rate_limit'
+  | 'not_found'
+  | 'loading'
+  | 'unknown_html';
+
+export interface DownloadHtmlDiagnosis {
+  category: DownloadHtmlCategory;
+  title?: string;
+  preview: string;
 }
 
 /** Bound download function (URL → file path). */
@@ -35,6 +55,115 @@ export type DownloadFn = (
   outputDir: string,
   filename: string,
 ) => Promise<string>;
+
+// ── HTML response diagnostics ──
+
+/** Check whether a downloaded buffer looks like an HTML page instead of binary media. */
+export function isHtmlResponse(content: Buffer): boolean {
+  const head = content.subarray(0, 512).toString('utf-8').toLowerCase();
+  return head.includes('<!doctype') || head.includes('<html');
+}
+
+/** Classify an unexpected HTML response from Google's download CDN for actionable diagnostics. */
+export function classifyDownloadHtml(content: Buffer | string): DownloadHtmlDiagnosis {
+  const text = typeof content === 'string' ? content : content.toString('utf-8');
+  const inspect = text.slice(0, 4096);
+  const lower = inspect.toLowerCase();
+  const preview = text.slice(0, 500);
+
+  const titleMatch = inspect.match(/<title[^>]*>([\s\S]*?)<\/title>/i);
+  const rawTitle = titleMatch?.[1]?.replace(/\s+/g, ' ').trim();
+  const title = rawTitle ? rawTitle.slice(0, 120) : undefined;
+
+  let category: DownloadHtmlCategory = 'unknown_html';
+  if (
+    lower.includes('accounts.google') ||
+    lower.includes('servicelogin') ||
+    lower.includes('sign in') ||
+    lower.includes('signin') ||
+    lower.includes('<title>error 403') ||
+    lower.includes('<title>error 401') ||
+    lower.includes('403 forbidden') ||
+    lower.includes('401 unauthorized') ||
+    lower.includes('access denied')
+  ) {
+    category = 'auth';
+  } else if (
+    lower.includes('too many requests') ||
+    lower.includes('error 429') ||
+    lower.includes('throttle') ||
+    lower.includes('rate limit') ||
+    lower.includes('try again later') ||
+    lower.includes('unusual traffic')
+  ) {
+    category = 'rate_limit';
+  } else if (
+    lower.includes('error 404') ||
+    lower.includes('404 not found') ||
+    lower.includes('was not found on this server') ||
+    lower.includes('not found') ||
+    lower.includes('no longer exists')
+  ) {
+    category = 'not_found';
+  } else if (
+    lower.includes('still generating') ||
+    lower.includes('please wait') ||
+    lower.includes('loading')
+  ) {
+    category = 'loading';
+  }
+
+  return { category, ...(title ? { title } : {}), preview };
+}
+
+/** Persist an unexpected download HTML body for post-mortem debugging. */
+export function saveDownloadDiagnosticHtml(
+  content: Buffer,
+  filename: string,
+  diagnosticsDir?: string,
+): string {
+  const dir = diagnosticsDir ?? join(getHomeDir(), 'diagnostics');
+  mkdirSync(dir, { recursive: true });
+  const safeName = filename.replace(/[^a-zA-Z0-9._-]/g, '_');
+  const diagPath = join(dir, `download-failure-${safeName}-${Date.now()}.html`);
+  writeFileSync(diagPath, content);
+  return diagPath;
+}
+
+function formatDiagnosisFailure(
+  diagnosis: DownloadHtmlDiagnosis,
+  maxRetries: number,
+  diagPath: string,
+): string {
+  const titlePart = diagnosis.title ? ` (${diagnosis.title})` : '';
+  switch (diagnosis.category) {
+    case 'auth':
+      return (
+        `Download failed: CDN rejected cookies (session cookies expired)${titlePart}. ` +
+        `Diagnostic HTML saved to: ${diagPath}. Re-run: npx notebooklm export-session`
+      );
+    case 'rate_limit':
+      return (
+        `Download failed: rate limited / throttled by CDN after ${maxRetries} attempts${titlePart}. ` +
+        `Diagnostic HTML saved to: ${diagPath}`
+      );
+    case 'not_found':
+      return (
+        `Download failed: artifact not found (404 HTML) after ${maxRetries} attempts${titlePart} — ` +
+        `CDN may not have propagated or artifact was removed. Diagnostic HTML saved to: ${diagPath}`
+      );
+    case 'loading':
+      return (
+        `Download failed: artifact still generating/loading after ${maxRetries} attempts${titlePart}. ` +
+        `Diagnostic HTML saved to: ${diagPath}`
+      );
+    case 'unknown_html':
+      return (
+        `Download failed: unexpected HTML response after ${maxRetries} attempts${titlePart}. ` +
+        `Diagnostic HTML saved to: ${diagPath}`
+      );
+  }
+}
 
 // ── Core download functions ──
 
@@ -48,7 +177,9 @@ export async function downloadFileHttp(
   outputDir: string,
   filename: string,
 ): Promise<string> {
-  const { session, proxy } = deps;
+  const { session, proxy, diagnosticsDir } = deps;
+  const maxRetries = deps.maxRetries ?? 10;
+  const retryDelayMs = deps.retryDelayMs ?? ((attempt: number) => attempt * 10_000);
 
   mkdirSync(outputDir, { recursive: true });
 
@@ -131,8 +262,8 @@ export async function downloadFileHttp(
 
   // Retry loop: CDN may return 404 briefly after artifact URL appears
   // Empirically CDN propagation takes ~150s; 10 retries gives ~450s window
-  const maxRetries = 10;
   let lastError = '';
+  let loggedHtmlPreview = false;
   outer: for (const { bin, label } of candidates) {
     for (let attempt = 1; attempt <= maxRetries; attempt++) {
       try {
@@ -156,51 +287,49 @@ export async function downloadFileHttp(
         throw new Error(`Download failed: ${errMsg}`);
       }
 
-      // Verify we got actual media, not HTML (404 page or login page)
+      // Verify we got actual media, not HTML (404, throttle, loading, or login page)
       const content = await readFile(filePath);
-      const head = content.slice(0, 200).toString('utf-8');
-      if (!head.includes('<!doctype') && !head.includes('<html')) {
+      if (!isHtmlResponse(content)) {
         break outer;
       }
 
-    // HTML response — distinguish cookie auth failure from CDN propagation delay
-    await unlink(filePath).catch(() => {});
-    const headLower = head.toLowerCase();
-    const isAuthFailure =
-      headLower.includes('accounts.google') ||
-      headLower.includes('servicelogin') ||
-      headLower.includes('sign in') ||
-      headLower.includes('signin') ||
-      // 403/401 error pages also indicate auth, not CDN delay
-      headLower.includes('<title>error 403') ||
-      headLower.includes('<title>error 401');
+      await unlink(filePath).catch(() => {});
+      const diagnosis = classifyDownloadHtml(content);
+      const titleSuffix = diagnosis.title ? `: "${diagnosis.title}"` : '';
 
-    if (isAuthFailure) {
-      await unlink(cookieJarPath).catch(() => {});
-      throw new Error(
-        'Audio download failed: CDN rejected cookies (session cookies expired). ' +
-        'Re-run: npx notebooklm export-session',
-      );
-    }
+      if (diagnosis.category === 'auth') {
+        const diagPath = saveDownloadDiagnosticHtml(content, filename, diagnosticsDir);
+        await unlink(cookieJarPath).catch(() => {});
+        throw new Error(formatDiagnosisFailure(diagnosis, maxRetries, diagPath));
+      }
 
-    if (attempt < maxRetries) {
-      const delay = attempt * 10_000;
-      console.error(`NotebookLM: CDN not ready (attempt ${attempt}/${maxRetries}), retrying in ${delay / 1000}s...`);
-      await new Promise(r => setTimeout(r, delay));
-    } else {
-      await unlink(cookieJarPath).catch(() => {});
-      throw new Error(
-        'Download failed: CDN not ready after all retries — ' +
-        'artifact may still be generating. Re-run: npx notebooklm export-session',
-      );
+      if (!loggedHtmlPreview) {
+        loggedHtmlPreview = true;
+        console.error(
+          `NotebookLM: Download received unexpected HTML [${diagnosis.category}${titleSuffix}] (first 500 chars):\n${diagnosis.preview}`,
+        );
+      }
+
+      if (attempt < maxRetries) {
+        const delay = retryDelayMs(attempt);
+        console.error(
+          `NotebookLM: Download returned HTML (${diagnosis.category}${titleSuffix}, attempt ${attempt}/${maxRetries}), retrying in ${delay / 1000}s...`,
+        );
+        if (delay > 0) {
+          await new Promise(r => setTimeout(r, delay));
+        }
+      } else {
+        const diagPath = saveDownloadDiagnosticHtml(content, filename, diagnosticsDir);
+        await unlink(cookieJarPath).catch(() => {});
+        throw new Error(formatDiagnosisFailure(diagnosis, maxRetries, diagPath));
+      }
     }
+  } // End of outer loop
+
+  if (lastError && !(await readFile(filePath).catch(() => null))) {
+    await unlink(cookieJarPath).catch(() => {});
+    throw new Error(`Download failed: ${lastError}`);
   }
-} // End of outer loop
-
-if (lastError && !(await readFile(filePath).catch(() => null))) {
-  await unlink(cookieJarPath).catch(() => {});
-  throw new Error(`Download failed: ${lastError}`);
-}
 
   await unlink(cookieJarPath).catch(() => {});
 
