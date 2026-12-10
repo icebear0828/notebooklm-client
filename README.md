@@ -6,7 +6,13 @@
 
 <a id="english"></a>
 
-Standalone CLI & library for Google's [NotebookLM](https://notebooklm.google.com/) — generate audio podcasts, reports, slides, quizzes, videos, infographics, data tables, flashcards, analyze content, manage notebooks, and chat.
+Standalone Node.js/TypeScript CLI & library for Google's **Gemini Notebook** (formerly [NotebookLM](https://notebooklm.google.com/)) — generate audio podcasts, reports, slides, quizzes, videos, infographics, data tables, flashcards, analyze content, manage notebooks, and chat.
+
+> **Project Status (Maintenance Mode):**
+> - Google rebranded **NotebookLM** to **Gemini Notebook** in July 2026 (`notebooklm.google.com` continues to work and redirect).
+> - This repository is maintained as a lightweight, zero-Python Node.js/TypeScript client (`import { NotebookClient }`) with low-touch fixes only.
+> - Looking for a full-featured Python CLI / MCP server / Android gRPC client? Check out [`teng-lin/notebooklm-py`](https://github.com/teng-lin/notebooklm-py).
+> - Google's official [Gemini Notebook API](https://developers.google.com/notebook/docs) is currently in early Public Preview (notebooks and sources only; chat and Studio artifact generation are on Google's roadmap). We will revisit this project as the official API matures.
 
 ## Requirements
 
@@ -360,7 +366,13 @@ MIT
 
 # notebooklm-client（中文文档）
 
-Google [NotebookLM](https://notebooklm.google.com/) 的独立 CLI 和编程库 —— 生成音频播客、报告、幻灯片、测验、视频、信息图、数据表、闪卡，分析内容、管理笔记本、对话。
+Google **Gemini Notebook**（原 [NotebookLM](https://notebooklm.google.com/)）的独立 Node.js/TypeScript CLI 和编程库 —— 生成音频播客、报告、幻灯片、测验、视频、信息图、数据表、闪卡，分析内容、管理笔记本、对话。
+
+> **项目状态（低维护观望期）：**
+> - Google 已于 2026 年 7 月将 **NotebookLM** 更名为 **Gemini Notebook**（`notebooklm.google.com` 仍可访问并自动重定向）。
+> - 本项目定位为轻量化、无 Python 依赖的 Node.js/TypeScript 客户端（`import { NotebookClient }`），目前进入低维护模式，仅按需修复关键问题。
+> - 如需全功能 Python CLI / MCP Server / Android gRPC 客户端，推荐使用 [`teng-lin/notebooklm-py`](https://github.com/teng-lin/notebooklm-py)。
+> - Google 官方 [Gemini Notebook API](https://developers.google.com/notebook/docs) 目前处于早期 Public Preview（仅支持笔记本和来源管理，Chat 与 Studio 产物生成仍在官方 Roadmap 中），待官方 API 成熟后再评估演进方向。
 
 ## 环境要求
 
@@ -712,23 +724,25 @@ MIT
 
 ## Changelog / 更新日志
 
-### v0.3.0 (2026-03-27)
+### v0.3.0 (2026-12-09)
 
-- All artifact types: report, video, quiz, flashcards, infographic, slides, data table
-- Custom instructions/prompts for every artifact type
-- Audio format (deep_dive/brief/critique/debate) and length (short/default/long) options
-- 7 new CLI commands: `report`, `video`, `quiz`, `flashcards`, `infographic`, `slides`, `data-table`
-- Per-type payload builders with correct RPC structures
-- Backward compatible `generateArtifact()` API
+- All Studio artifact types: report, video, quiz, flashcards, infographic, slides, and data table with per-type payload builders, custom instructions, and type-specific content extraction/downloads
+- Audio format (`deep_dive`/`brief`/`critique`/`debate`) and length (`short`/`default`/`long`) options
+- Local file upload via Scotty protocol (`addFileSource`), plus `source add` and `delete` CLI subcommands
+- Chat improvements: per-citation metadata (`--with-citations`), default notebook thread routing, 300s chat-stream timeout for large source sets, and explicit exit codes (2/3) on empty sources or empty API responses
+- Session & transport reliability: `RotateCookies` auto-recovery, curl-impersonate session refresh, cookie-file passing, `tlsclientwrapper` v1.4+ support, and synced upstream RPC IDs
+- Actionable CDN download HTML diagnostics (category classification, one-time stderr snippet, and `<NOTEBOOKLM_HOME>/diagnostics/` dump)
+- Refactored modular client architecture and dynamic CLI version reading
 
 ---
 
-- 全部产物类型：报告、视频、测验、闪卡、信息图、幻灯片、数据表
-- 所有产物类型支持自定义指令/提示词
-- 音频格式（deep_dive/brief/critique/debate）和时长（short/default/long）选项
-- 7 个新 CLI 命令：`report`、`video`、`quiz`、`flashcards`、`infographic`、`slides`、`data-table`
-- 按类型独立构建正确的 RPC payload
-- `generateArtifact()` API 向后兼容
+- 全部 Studio 产物类型：报告、视频、测验、闪卡、信息图、幻灯片、数据表，按类型构建 RPC payload、支持自定义指令及对应格式的内容提取与下载
+- 音频支持格式（`deep_dive`/`brief`/`critique`/`debate`）与时长（`short`/`default`/`long`）选项
+- 支持通过 Scotty 协议上传本地文件（`addFileSource`），新增 `source add` 与 `delete` CLI 子命令
+- 对话体验改进：支持逐条引用元数据（`--with-citations`）、默认对话线程路由、大素材集 300 秒流式超时，以及空来源/空回复时明确的非零退出码（2/3）
+- Session 与传输稳定性：`RotateCookies` 自动续期、curl-impersonate session 刷新、cookie 文件传参、`tlsclientwrapper` v1.4+ 适配及上游 RPC ID 同步
+- CDN 下载 HTML 诊断增强：按错误类型分类、首次命中输出前 500 字符预览，失败时完整转储至 `<NOTEBOOKLM_HOME>/diagnostics/`
+- 模块化重构客户端结构，CLI 版本号改为动态读取 `package.json`
 
 ### v0.2.0 (2026-03-16)
 

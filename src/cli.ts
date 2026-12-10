@@ -4,6 +4,7 @@
  * NotebookLM CLI — generate podcasts, analyze content, and more.
  */
 
+import { readFileSync } from 'node:fs';
 import { Command } from 'commander';
 import { NotebookClient } from './client.js';
 import type { TransportMode } from './client.js';
@@ -13,12 +14,22 @@ import { ARTIFACT_TYPE } from './rpc-ids.js';
 import { runSourceAdd, validateSourceAddOpts, type SourceAddOpts } from './commands/source-add.js';
 import { runChatCommand, type ChatCommandOptions } from './commands/chat.js';
 
+function readPackageVersion(): string {
+  try {
+    const raw = readFileSync(new URL('../package.json', import.meta.url), 'utf-8');
+    const parsed = JSON.parse(raw) as { version?: unknown };
+    return typeof parsed.version === 'string' ? parsed.version : '0.0.0';
+  } catch {
+    return '0.0.0';
+  }
+}
+
 const program = new Command();
 
 program
   .name('notebooklm')
-  .description('Standalone NotebookLM client — generate podcasts, flashcards, mind maps via Google NotebookLM')
-  .version('0.2.0')
+  .description('Standalone CLI & library for Google Gemini Notebook (formerly NotebookLM)')
+  .version(readPackageVersion())
   .option('--home <dir>', 'Config directory (default: ~/.notebooklm, or NOTEBOOKLM_HOME env)')
   .hook('preAction', () => {
     const home = program.opts().home as string | undefined;
