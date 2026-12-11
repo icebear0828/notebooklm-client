@@ -39,6 +39,11 @@ export { saveSession, loadSession, hasValidSession, refreshTokens, rotateCookies
 // TLS config
 export { CHROME_CIPHERS, CHROME_SIGALGS, chromeTlsOptions } from './tls-config.js';
 
+// Quota helpers
+export { QUOTA_ACTION_LABELS } from './parser.js';
+export { formatQuotaSummary } from './commands/quota.js';
+export type { FormatQuotaOptions } from './commands/quota.js';
+
 export type {
   // Workflow Options
   AudioOverviewOptions,

@@ -154,14 +154,14 @@ a fresh document rather than creating a new throwaway notebook.
 |-------|--------|
 | "No session available" | `npx notebooklm export-session` |
 | "Session expired" | Auto-refreshes; if fails, re-export |
-| "Quota exceeded" | Daily limit hit — wait or upgrade |
+| "Quota exceeded" | 5h rolling or weekly AI usage limit hit — check `npx notebooklm quota --transport auto` |
 | "Rate limited" | Wait a few minutes, retry |
 | "Audio download returned login page" | Re-run `npx notebooklm export-session` to refresh cookies |
 
 ## Known Limits
 
 - Audio generation takes 5-10 minutes
-- Usage quota windows (current & weekly %) can be checked via `npx notebooklm quota --transport auto`
+- Usage quota windows (5h rolling & weekly % used/left + per-feature cost table) can be checked via `npx notebooklm quota --transport auto` (pass `--all` for all 34 internal actions)
 - Studio types are dynamic — Google may add/remove types anytime
 - Session auto-refreshes; re-export if auth errors persist
 - **Download requires re-export after update** — if you updated notebooklm-client, re-run `export-session` to get domain-scoped cookies for CDN downloads

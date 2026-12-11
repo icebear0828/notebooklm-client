@@ -13,6 +13,7 @@ import type { SourceInput, WorkflowProgress } from './types.js';
 import { ARTIFACT_TYPE } from './rpc-ids.js';
 import { runSourceAdd, validateSourceAddOpts, type SourceAddOpts } from './commands/source-add.js';
 import { runChatCommand, type ChatCommandOptions } from './commands/chat.js';
+import { formatQuotaSummary } from './commands/quota.js';
 
 function readPackageVersion(): string {
   try {
@@ -701,9 +702,10 @@ program.addCommand(modelsCmd);
 // ── Quota Command ──
 
 const quotaCmd = new Command('quota')
-  .description('Show AI usage quota summary (current & weekly percentage used + reset times)');
+  .description('Show AI usage quota summary (current & weekly used/remaining + per-feature cost table)');
 
 addBrowserOptions(quotaCmd)
+  .option('--all', 'Show all raw action codes including unlabeled internal actions')
   .option('--json', 'Output raw JSON')
   .action(async (opts) => {
     await withClient(opts, async (client) => {
@@ -716,17 +718,7 @@ addBrowserOptions(quotaCmd)
         console.error('No usage quota summary returned by server for this account.');
         return;
       }
-      for (const w of summary.windows) {
-        const reset = w.resetAt ? ` (resets ${w.resetAt})` : '';
-        console.log(`${w.window}: ${w.percentageUsed}% used${reset}`);
-      }
-      if (summary.actions.length > 0) {
-        console.log(`Actions (${summary.actions.length}):`);
-        for (const a of summary.actions) {
-          const rem = a.remaining !== undefined ? ` remaining=${a.remaining}` : '';
-          console.log(`  action=${a.action}  ${a.allowed ? 'allowed' : 'limit_reached'}${rem}`);
-        }
-      }
+      console.log(formatQuotaSummary(summary, { all: Boolean(opts.all) }));
     });
   });
 
@@ -876,7 +868,7 @@ const diagnoseCmd = new Command('diagnose')
           const summary = await client.getQuotaSummary();
           for (const w of summary.windows) {
             const reset = w.resetAt ? ` (resets ${w.resetAt})` : '';
-            console.log(`  Usage(${w.window}): ${w.percentageUsed}%${reset}`);
+            console.log(`  Usage(${w.window}): ${w.percentageUsed.toFixed(2)}% used / ${w.percentageRemaining.toFixed(2)}% left${reset}`);
           }
         } catch {
           // Optional feature gated by account flag

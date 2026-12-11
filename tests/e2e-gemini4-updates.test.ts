@@ -85,9 +85,20 @@ describe.skipIf(!HAS_SESSION)('E2E Gemini Notebook (2026-12 Gemini 4 updates)', 
     for (let i = 1; i <= 3; i++) {
       const summary = await client.getQuotaSummary();
       expect(summary.windows.length).toBeGreaterThanOrEqual(2);
-      expect(summary.windows.some((w) => w.window === 'current')).toBe(true);
-      expect(summary.windows.some((w) => w.window === 'weekly')).toBe(true);
+      const current = summary.windows.find((w) => w.window === 'current');
+      const weekly = summary.windows.find((w) => w.window === 'weekly');
+      expect(current).toBeDefined();
+      expect(weekly).toBeDefined();
+      expect(current!.percentageUsed + current!.percentageRemaining).toBeCloseTo(100, 4);
+      expect(weekly!.percentageUsed + weekly!.percentageRemaining).toBeCloseTo(100, 4);
       expect(summary.actions.length).toBeGreaterThan(0);
+
+      const cinematic = summary.actions.find((a) => a.action === 3);
+      expect(cinematic).toBeDefined();
+      expect(cinematic!.label).toBe('Video Overview (Cinematic)');
+      expect(cinematic!.costTier).toBeGreaterThanOrEqual(1);
+      expect(cinematic!.estimatedCostPercent).toBeGreaterThan(0);
+      expect(cinematic!.estimatedRunsPerWindow).toBeGreaterThan(0);
     }
   }, 60_000);
 

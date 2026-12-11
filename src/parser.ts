@@ -785,6 +785,36 @@ export function parseToolsetPreferences(raw: string): ToolsetPreference[] {
 
 // ── Quota Summary Parser (EylDcb) ──
 
+/**
+ * Known ListQuotaSummary (EylDcb) action codes mapped directly from the
+ * Gemini Notebook web client (`c1e`, `b1e`, `Irb`, `pAf`, chat/research guards).
+ */
+export const QUOTA_ACTION_LABELS: Readonly<Record<number, string>> = {
+  1: 'Audio Overview',
+  2: 'Video Overview',
+  3: 'Video Overview (Cinematic)',
+  4: 'Video Overview (Brief)',
+  5: 'Infographic',
+  6: 'Slide Deck',
+  7: 'Report',
+  8: 'Data Table',
+  9: 'Flashcards',
+  10: 'Quiz',
+  11: 'Interactive App / Site',
+  12: 'Interactive App (Type 5)',
+  13: 'Slide Deck Edit',
+  15: 'Deep Research',
+  16: 'Chat (Agentic / Gemini 4)',
+  18: 'Chat (Standard)',
+  20: 'Guided View',
+  25: 'Mind Map',
+  26: 'Comic (Short)',
+  27: 'Comic (Medium)',
+  28: 'Comic (Long)',
+  29: 'Comic Edit',
+  30: 'Audio Overview (Lecture)',
+};
+
 function mapQuotaWindowKind(code: number): QuotaWindowKind {
   if (code === 1) return 'current';
   if (code === 2) return 'weekly';
@@ -794,8 +824,8 @@ function mapQuotaWindowKind(code: number): QuotaWindowKind {
 /**
  * Parse LIST_QUOTA_SUMMARY (EylDcb) response.
  * Response: [status, windows(cec[]), ?, actions(dec[])]
- * cec: [?, ?, ?, ?, windowCode(1=current,2=weekly), resetTimestamp([sec, nanos]), percentageUsed, ...]
- * dec: [actionCode, allowed(bool), remaining?, ?, ?, usageRatio?]
+ * cec: [?, ?, ?, ?, windowCode(1=current,2=weekly), resetTimestamp([sec, nanos]), percentageUsed(c4a), percentageRemaining(KGc)]
+ * dec: [actionCode, allowed(o1), concurrencyLimit(j9c)?, costTier(sGb)?, windowCode(k3c)?, estimatedCostPercent(Xqc)?]
  */
 export function parseQuotaSummary(raw: string): QuotaSummary {
   const inner = extractInner(raw);
@@ -807,6 +837,9 @@ export function parseQuotaSummary(raw: string): QuotaSummary {
     if (!Array.isArray(w)) continue;
     const windowCode = typeof w[4] === 'number' ? w[4] : 0;
     const percentageUsed = typeof w[6] === 'number' ? w[6] : 0;
+    const percentageRemaining = typeof w[7] === 'number'
+      ? w[7]
+      : Math.max(0, 100 - percentageUsed);
     const ts = getArray(w, 5);
     const resetSec = ts && typeof ts[0] === 'number' ? ts[0] : undefined;
 
@@ -814,6 +847,7 @@ export function parseQuotaSummary(raw: string): QuotaSummary {
       window: mapQuotaWindowKind(windowCode),
       windowCode,
       percentageUsed,
+      percentageRemaining,
     };
     if (resetSec !== undefined) {
       entry.resetAt = new Date(resetSec * 1000).toISOString();
@@ -825,12 +859,22 @@ export function parseQuotaSummary(raw: string): QuotaSummary {
   const actions: QuotaActionStatus[] = [];
   for (const a of rawActions) {
     if (!Array.isArray(a) || typeof a[0] !== 'number') continue;
+    const action = a[0];
+    const label = QUOTA_ACTION_LABELS[action];
     const entry: QuotaActionStatus = {
-      action: a[0],
+      action,
       allowed: a[1] === true,
     };
-    if (typeof a[2] === 'number') entry.remaining = a[2];
-    if (typeof a[5] === 'number') entry.usageRatio = a[5];
+    if (label !== undefined) entry.label = label;
+    if (typeof a[2] === 'number') entry.concurrencyLimit = a[2];
+    if (typeof a[3] === 'number') entry.costTier = a[3];
+    if (typeof a[4] === 'number') entry.windowCode = a[4];
+    if (typeof a[5] === 'number') {
+      entry.estimatedCostPercent = a[5];
+      if (a[5] > 0) {
+        entry.estimatedRunsPerWindow = Math.floor(100 / a[5] + 1e-9);
+      }
+    }
     actions.push(entry);
   }
 
