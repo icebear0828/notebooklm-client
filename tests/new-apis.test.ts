@@ -179,13 +179,13 @@ describe('ToolManagementService (Web search toggle & connected apps)', () => {
 });
 
 describe('getQuotaSummary', () => {
-  it('calls EylDcb with CHAT_USER_CONFIG and parses windows and action statuses', async () => {
+  it('calls EylDcb with CHAT_USER_CONFIG and parses windows and action cost statuses', async () => {
     const callRpc = vi.fn(async () =>
       wrapEnvelope(NB_RPC.LIST_QUOTA_SUMMARY, [
         1,
-        [[null, null, null, null, 1, [1796950800, 0], 25, 0]],
+        [[null, null, null, null, 1, [1796950800, 0], 25, 75]],
         null,
-        [[16, true, 5, 1, 1, 0.25]],
+        [[16, true, null, 1, 1, 0.04]],
       ]),
     );
 
@@ -197,8 +197,13 @@ describe('getQuotaSummary', () => {
     );
     expect(summary.windows).toHaveLength(1);
     expect(summary.windows[0]!.percentageUsed).toBe(25);
+    expect(summary.windows[0]!.percentageRemaining).toBe(75);
     expect(summary.actions).toHaveLength(1);
     expect(summary.actions[0]!.allowed).toBe(true);
+    expect(summary.actions[0]!.label).toBe('Chat (Agentic / Gemini 4)');
+    expect(summary.actions[0]!.costTier).toBe(1);
+    expect(summary.actions[0]!.estimatedCostPercent).toBe(0.04);
+    expect(summary.actions[0]!.estimatedRunsPerWindow).toBe(2500);
   });
 });
 

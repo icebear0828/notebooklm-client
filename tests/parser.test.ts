@@ -645,20 +645,21 @@ describe('parseNotebookToolsets (EEr8Nb) & parseToolsetPreferences (WW9MQ)', () 
 });
 
 describe('parseQuotaSummary (EylDcb)', () => {
-  it('extracts rolling/weekly usage windows and per-action quota statuses', () => {
+  it('extracts rolling/weekly usage windows (used & remaining) and per-action cost statuses', () => {
     const resetSec = 1796950800; // 2026-12-11T01:00:00.000Z
     const raw = wrapEnvelope('EylDcb', [
       1, // status
       [
-        // cec: [0..3 unused, 4=window(1=current,2=weekly), 5=[sec,nanos], 6=percentageUsed, 7=secondary]
-        [null, null, null, null, 1, [resetSec, 0], 42.5, 0],
-        [null, null, null, null, 2, [resetSec + 86400, 0], 18, 0],
+        // cec: [0..3 unused, 4=window(1=current,2=weekly), 5=[sec,nanos], 6=percentageUsed(c4a), 7=percentageRemaining(KGc)]
+        [null, null, null, null, 1, [resetSec, 0], 42.5, 57.5],
+        [null, null, null, null, 2, [resetSec + 86400, 0], 18, 82],
       ],
       null,
       [
-        // dec: [0=action, 1=allowed, 2=remaining, 3=sGb, 4=k3c, 5=ratio]
-        [16, true, 10, 1, 1, 0.4],
-        [18, false, 0, 2, 1, 1.0],
+        // dec: [0=action, 1=allowed(o1), 2=concurrencyLimit(j9c), 3=costTier(sGb), 4=windowCode(k3c), 5=estimatedCostPercent(Xqc)]
+        [3, true, 6, 4, 1, 3.6254166666666667],
+        [16, true, null, 1, 1, 0.03958333333333333],
+        [14, false, null, 1, 1, 0.0004166666666666667],
       ],
     ]);
 
@@ -668,19 +669,76 @@ describe('parseQuotaSummary (EylDcb)', () => {
         window: 'current',
         windowCode: 1,
         percentageUsed: 42.5,
+        percentageRemaining: 57.5,
         resetAt: new Date(resetSec * 1000).toISOString(),
       },
       {
         window: 'weekly',
         windowCode: 2,
         percentageUsed: 18,
+        percentageRemaining: 82,
         resetAt: new Date((resetSec + 86400) * 1000).toISOString(),
       },
     ]);
     expect(summary.actions).toEqual([
-      { action: 16, allowed: true, remaining: 10, usageRatio: 0.4 },
-      { action: 18, allowed: false, remaining: 0, usageRatio: 1.0 },
+      {
+        action: 3,
+        label: 'Video Overview (Cinematic)',
+        allowed: true,
+        concurrencyLimit: 6,
+        costTier: 4,
+        windowCode: 1,
+        estimatedCostPercent: 3.6254166666666667,
+        estimatedRunsPerWindow: 27,
+      },
+      {
+        action: 16,
+        label: 'Chat (Agentic / Gemini 4)',
+        allowed: true,
+        costTier: 1,
+        windowCode: 1,
+        estimatedCostPercent: 0.03958333333333333,
+        estimatedRunsPerWindow: 2526,
+      },
+      {
+        action: 14,
+        allowed: false,
+        costTier: 1,
+        windowCode: 1,
+        estimatedCostPercent: 0.0004166666666666667,
+        estimatedRunsPerWindow: 240000,
+      },
     ]);
+    // Ensure old misnamed fields are not emitted
+    expect('remaining' in summary.actions[0]!).toBe(false);
+    expect('usageRatio' in summary.actions[0]!).toBe(false);
+  });
+
+  it('derives percentageRemaining as 100 - percentageUsed when field 8 (KGc) is omitted', () => {
+    const raw = wrapEnvelope('EylDcb', [
+      1,
+      [[null, null, null, null, 1, [1796950800, 0], 35.25]],
+      null,
+      [],
+    ]);
+    const summary = parseQuotaSummary(raw);
+    expect(summary.windows[0]!.percentageRemaining).toBeCloseTo(64.75, 6);
+  });
+
+  it('omits estimatedRunsPerWindow when estimatedCostPercent is zero or absent', () => {
+    const raw = wrapEnvelope('EylDcb', [
+      1,
+      [],
+      null,
+      [
+        [1, true, 6, 3, 1, 0],
+        [2, true, null, 2, 1, null],
+      ],
+    ]);
+    const summary = parseQuotaSummary(raw);
+    expect(summary.actions[0]!.estimatedRunsPerWindow).toBeUndefined();
+    expect(summary.actions[1]!.estimatedCostPercent).toBeUndefined();
+    expect(summary.actions[1]!.estimatedRunsPerWindow).toBeUndefined();
   });
 
   it('returns empty windows and actions for null payload', () => {

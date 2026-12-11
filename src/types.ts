@@ -392,15 +392,30 @@ export type QuotaWindowKind = 'current' | 'weekly' | 'unknown';
 export interface QuotaWindow {
   window: QuotaWindowKind;
   windowCode: number;
+  /** Percentage of this window already consumed (proto field 7 / c4a, 0..100). */
   percentageUsed: number;
+  /** Percentage of this window remaining (proto field 8 / KGc, 0..100). */
+  percentageRemaining: number;
   resetAt?: string;
 }
 
 export interface QuotaActionStatus {
+  /** Backend action code (1..34). */
   action: number;
+  /** Human-readable label for known action codes. */
+  label?: string;
+  /** Whether this action is currently permitted (proto field 2 / o1). */
   allowed: boolean;
-  remaining?: number;
-  usageRatio?: number;
+  /** Concurrent/deferred generation limit for Studio artifacts (proto field 3 / j9c). */
+  concurrencyLimit?: number;
+  /** Relative cost tier bucket 1..4 (proto field 4 / sGb). */
+  costTier?: number;
+  /** Quota window code this action draws from (proto field 5 / k3c). */
+  windowCode?: number;
+  /** Estimated % of the active rolling window consumed per invocation (proto field 6 / Xqc). */
+  estimatedCostPercent?: number;
+  /** Derived theoretical runs per full rolling window (`floor(100 / estimatedCostPercent)`). */
+  estimatedRunsPerWindow?: number;
 }
 
 export interface QuotaSummary {
