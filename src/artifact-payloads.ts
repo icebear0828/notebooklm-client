@@ -16,6 +16,7 @@ import type {
   InfographicArtifactOptions,
   SlideDeckArtifactOptions,
   DataTableArtifactOptions,
+  ComicArtifactOptions,
   AudioStyleFormat,
   AudioLength,
   VideoFormat,
@@ -28,6 +29,8 @@ import type {
   InfographicStyle,
   SlideDeckFormat,
   SlideDeckLength,
+  ComicStyle,
+  ComicLength,
 } from './types.js';
 
 // ── Enum Code Maps ──
@@ -41,7 +44,7 @@ const AUDIO_LENGTH_CODE: Record<AudioLength, number> = {
 };
 
 const VIDEO_FORMAT_CODE: Record<VideoFormat, number> = {
-  explainer: 1, brief: 2, cinematic: 3,
+  explainer: 1, brief: 2, cinematic: 3, short: 4, whiteboard_animation: 5,
 };
 
 const VIDEO_STYLE_CODE: Record<VideoStyle, number> = {
@@ -65,7 +68,17 @@ const INFOGRAPHIC_DETAIL_CODE: Record<InfographicDetail, number> = {
 };
 
 const INFOGRAPHIC_STYLE_CODE: Record<InfographicStyle, number> = {
-  sketch_note: 2, professional: 3, bento_grid: 4,
+  auto: 1,
+  sketch_note: 2,
+  professional: 3,
+  bento_grid: 4,
+  editorial: 5,
+  instructional: 6,
+  bricks: 7,
+  clay: 8,
+  anime: 9,
+  kawaii: 10,
+  scientific: 11,
 };
 
 const SLIDE_FORMAT_CODE: Record<SlideDeckFormat, number> = {
@@ -74,6 +87,14 @@ const SLIDE_FORMAT_CODE: Record<SlideDeckFormat, number> = {
 
 const SLIDE_LENGTH_CODE: Record<SlideDeckLength, number> = {
   default: 1, short: 2,
+};
+
+const COMIC_STYLE_CODE: Record<ComicStyle, number> = {
+  watercolor: 1, kawaii: 2, fantasy: 3, default: 6,
+};
+
+const COMIC_LENGTH_CODE: Record<ComicLength, number> = {
+  one_page: 1, medium: 2, long: 3,
 };
 
 // ── Report Templates ──
@@ -242,6 +263,26 @@ export function buildDataTablePayload(
   ];
 }
 
+export function buildComicPayload(
+  sidsTriple: SidsTriple,
+  _sidsDouble: SidsDouble,
+  opts: ComicArtifactOptions,
+): unknown[] {
+  const instructions = opts.instructions ?? null;
+  const styleCode = opts.style ? COMIC_STYLE_CODE[opts.style] : COMIC_STYLE_CODE.default;
+  const portrait = opts.orientation === 'portrait' ? true
+    : opts.orientation === 'landscape' ? false
+    : null;
+  const lengthCode = opts.length ? COMIC_LENGTH_CODE[opts.length] : null;
+
+  // type 12 (Comics): field 39 (index 38) -> 34 nulls after sidsTriple at index 3
+  const payload = new Array<unknown>(39).fill(null);
+  payload[2] = 12;
+  payload[3] = sidsTriple;
+  payload[38] = [[instructions, opts.language ?? 'en', styleCode, null, null, null, portrait, lengthCode]];
+  return payload;
+}
+
 /** Dispatch to the correct payload builder based on artifact type. */
 export function buildArtifactPayload(
   sidsTriple: SidsTriple,
@@ -265,5 +306,7 @@ export function buildArtifactPayload(
       return buildSlideDeckPayload(sidsTriple, sidsDouble, opts);
     case 'data_table':
       return buildDataTablePayload(sidsTriple, sidsDouble, opts);
+    case 'comic':
+      return buildComicPayload(sidsTriple, sidsDouble, opts);
   }
 }

@@ -11,6 +11,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { CurlTransport } from './transport-curl.js';
 import { getSessionPath } from './paths.js';
+import { NB_URLS } from './rpc-ids.js';
 import type { NotebookRpcSession, SessionCookie } from './types.js';
 
 function execFileAsync(
@@ -24,6 +25,28 @@ function execFileAsync(
       else resolve({ stdout: stdout as string, stderr: stderr as string });
     });
   });
+}
+
+async function execCurlWithTlsRetry(
+  cmd: string,
+  args: string[],
+  opts: { timeout?: number; maxBuffer?: number } = {},
+): Promise<{ stdout: string; stderr: string }> {
+  const maxAttempts = 3;
+  for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+    try {
+      return await execFileAsync(cmd, args, opts);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      const isTlsHandshake = /curl:\s*\(35\)|TLS connect error|OPENSSL_internal/i.test(msg);
+      if (isTlsHandshake && attempt < maxAttempts) {
+        await new Promise((r) => setTimeout(r, attempt * 500));
+        continue;
+      }
+      throw err;
+    }
+  }
+  throw new Error('curl-impersonate retry loop exhausted');
 }
 
 /**
@@ -184,6 +207,42 @@ function writeNetscapeCookieFile(session: NotebookRpcSession): { filePath: strin
 }
 
 /**
+ * Parse output from `curl -D -` which may contain multiple consecutive HTTP
+ * header blocks — e.g. an HTTP proxy `200 Connection established` tunnel header
+ * and/or 301/302 redirect hops before the final response headers and body.
+ *
+ * Collects `Set-Cookie` across all hops and returns the final status code and body.
+ */
+function parseCurlDumpedResponse(stdout: string): {
+  statusCode: number;
+  setCookies: string[];
+  body: string;
+} {
+  let remaining = stdout;
+  let statusCode = 0;
+  const setCookies: string[] = [];
+
+  while (/^HTTP\/[\d.]+\s+\d{3}/.test(remaining)) {
+    const sepMatch = /\r?\n\r?\n/.exec(remaining);
+    const rawHeaders = sepMatch ? remaining.slice(0, sepMatch.index) : remaining;
+    remaining = sepMatch ? remaining.slice(sepMatch.index + sepMatch[0].length) : '';
+
+    const statusLine = rawHeaders.split(/\r?\n/)[0] ?? '';
+    const statusMatch = /^HTTP\/[\d.]+\s+(\d{3})/.exec(statusLine);
+    if (statusMatch) {
+      statusCode = parseInt(statusMatch[1]!, 10);
+    }
+
+    for (const line of rawHeaders.split(/\r?\n/)) {
+      const m = /^set-cookie:\s*(.*)$/i.exec(line);
+      if (m) setCookies.push(m[1]!);
+    }
+  }
+
+  return { statusCode, setCookies, body: remaining };
+}
+
+/**
  * Rotate Google authentication cookies (specifically __Secure-1PSIDTS / __Secure-3PSIDTS)
  * by calling accounts.google.com/RotateCookies.
  *
@@ -203,7 +262,7 @@ export async function rotateCookies(
 
   const args: string[] = [
     '--impersonate', 'chrome136',
-    'https://accounts.google.com/RotateCookies',
+    NB_URLS.ROTATE_COOKIES,
     '-s', '-S',
     '--compressed',
     '-D', '-',
@@ -218,7 +277,7 @@ export async function rotateCookies(
 
   let stdout: string;
   try {
-    const result = await execFileAsync(binaryPath, args, { timeout: 30_000, maxBuffer: 10 * 1024 * 1024 });
+    const result = await execCurlWithTlsRetry(binaryPath, args, { timeout: 30_000, maxBuffer: 10 * 1024 * 1024 });
     stdout = result.stdout;
     if (result.stderr && result.stderr.includes('curl:')) {
       throw new Error(`curl-impersonate: ${result.stderr.trim()}`);
@@ -227,26 +286,16 @@ export async function rotateCookies(
     cleanup();
   }
 
-  const headerBodySplit = stdout.search(/\r?\n\r?\n/);
-  const rawHeaders = headerBodySplit > 0 ? stdout.slice(0, headerBodySplit) : '';
-  const statusLine = rawHeaders.split(/\r?\n/)[0] ?? '';
-  const statusMatch = /HTTP\/[\d.]+\s+(\d{3})/.exec(statusLine);
-  const statusCode = statusMatch ? parseInt(statusMatch[1]!, 10) : 0;
+  const { statusCode, setCookies } = parseCurlDumpedResponse(stdout);
   if (statusCode !== 200) {
     throw new Error(`RotateCookies failed: HTTP ${statusCode}`);
-  }
-
-  const setCookies: string[] = [];
-  for (const line of rawHeaders.split(/\r?\n/)) {
-    const m = /^set-cookie:\s*(.*)$/i.exec(line);
-    if (m) setCookies.push(m[1]!);
   }
 
   const updatedCookies = mergeCookies(session.cookies, setCookies);
   return {
     ...session,
     cookies: updatedCookies,
-    cookieJar: inferCookieJar(updatedCookies),
+    cookieJar: mergeCookieJar(session.cookieJar, updatedCookies, setCookies),
   };
 }
 
@@ -283,8 +332,10 @@ export async function refreshTokens(
 
     const args: string[] = [
       '--impersonate', 'chrome136',
-      'https://notebooklm.google.com/',
+      NB_URLS.DASHBOARD,
       '-s', '-S',
+      '-L',
+      '--max-redirs', '10',
       '--compressed',
       '-D', '-',               // dump response headers to stdout before body
       '-b', cookieFilePath,
@@ -296,7 +347,7 @@ export async function refreshTokens(
 
     let stdout: string;
     try {
-      const result = await execFileAsync(binaryPath, args, { timeout: 60_000, maxBuffer: 10 * 1024 * 1024 });
+      const result = await execCurlWithTlsRetry(binaryPath, args, { timeout: 60_000, maxBuffer: 10 * 1024 * 1024 });
       stdout = result.stdout;
       if (result.stderr && result.stderr.includes('curl:')) {
         throw new Error(`curl-impersonate: ${result.stderr.trim()}`);
@@ -305,20 +356,7 @@ export async function refreshTokens(
       cleanup();
     }
 
-    const headerBodySplit = stdout.search(/\r?\n\r?\n/);
-    const rawHeaders = headerBodySplit > 0 ? stdout.slice(0, headerBodySplit) : '';
-    const html = headerBodySplit > 0 ? stdout.slice(headerBodySplit).replace(/^\r?\n\r?\n/, '') : stdout;
-
-    const statusLine = rawHeaders.split(/\r?\n/)[0] ?? '';
-    const statusMatch = /HTTP\/[\d.]+\s+(\d{3})/.exec(statusLine);
-    const statusCode = statusMatch ? parseInt(statusMatch[1]!, 10) : 0;
-
-    const setCookies: string[] = [];
-    for (const line of rawHeaders.split(/\r?\n/)) {
-      const m = /^set-cookie:\s*(.*)$/i.exec(line);
-      if (m) setCookies.push(m[1]!);
-    }
-
+    const { statusCode, setCookies, body: html } = parseCurlDumpedResponse(stdout);
     return { html, setCookies, statusCode };
   };
 
@@ -371,7 +409,7 @@ export async function refreshTokens(
     bl: blMatch?.[1] ?? activeSession.bl,
     fsid: fsidMatch?.[1] ?? activeSession.fsid,
     cookies: updatedCookies,
-    cookieJar: inferCookieJar(updatedCookies),
+    cookieJar: mergeCookieJar(activeSession.cookieJar, updatedCookies, accumulatedCookies),
     userAgent: activeSession.userAgent,
     language: langMatch?.[1]?.split('-')[0] ?? activeSession.language,
   };
@@ -413,6 +451,54 @@ function mergeCookies(existing: string, setCookieHeader: string | string[] | und
   }
 
   return [...cookieMap.entries()].map(([k, v]) => `${k}=${v}`).join('; ');
+}
+
+/**
+ * Merge Set-Cookie updates into an existing domain-scoped cookieJar, preserving
+ * original domains (e.g. `notebook.google.com`, `.googleusercontent.com`) instead
+ * of flattening everything back to `.google.com`.
+ */
+function mergeCookieJar(
+  existingJar: SessionCookie[] | undefined,
+  flatCookies: string,
+  setCookieHeaders: readonly string[],
+): SessionCookie[] {
+  const baseJar = existingJar && existingJar.length > 0
+    ? existingJar.map((c) => ({ ...c }))
+    : inferCookieJar(flatCookies);
+
+  for (const header of setCookieHeaders) {
+    const parts = header.split(';').map((p) => p.trim());
+    const nameValue = parts[0];
+    if (!nameValue) continue;
+    const eqIdx = nameValue.indexOf('=');
+    if (eqIdx <= 0) continue;
+    const name = nameValue.slice(0, eqIdx).trim();
+    const value = nameValue.slice(eqIdx + 1).trim();
+    if (!name) continue;
+
+    let domain: string | undefined;
+    let path = '/';
+    let secure = name.startsWith('__Secure') || name.startsWith('__Host');
+    let httpOnly = false;
+    for (const attr of parts.slice(1)) {
+      const lower = attr.toLowerCase();
+      if (lower.startsWith('domain=')) domain = attr.slice(7).trim();
+      else if (lower.startsWith('path=')) path = attr.slice(5).trim() || '/';
+      else if (lower === 'secure') secure = true;
+      else if (lower === 'httponly') httpOnly = true;
+    }
+
+    const existing = baseJar.find((c) => c.name === name && (!domain || c.domain === domain));
+    if (existing) {
+      existing.value = value;
+      if (domain) existing.domain = domain;
+    } else {
+      baseJar.push({ name, value, domain: domain ?? '.google.com', path, secure, httpOnly });
+    }
+  }
+
+  return baseJar;
 }
 
 export { defaultSessionPath };

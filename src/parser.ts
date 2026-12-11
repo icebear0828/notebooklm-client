@@ -3,7 +3,26 @@
  */
 
 import { parseEnvelopes } from './boq-parser.js';
-import type { NotebookInfo, SourceInfo, ArtifactInfo, StudioConfig, StudioAudioType, StudioDocType, AccountInfo, ResearchResult, ChatCitation, ChatWithCitationsResult } from './types.js';
+import type {
+  NotebookInfo,
+  SourceInfo,
+  ArtifactInfo,
+  StudioConfig,
+  StudioAudioType,
+  StudioDocType,
+  AccountInfo,
+  ResearchResult,
+  ChatCitation,
+  ChatWithCitationsResult,
+  CitationSourceType,
+  ModelOption,
+  ModelOptionsResult,
+  ToolsetPreference,
+  QuotaWindow,
+  QuotaWindowKind,
+  QuotaActionStatus,
+  QuotaSummary,
+} from './types.js';
 type QuotaInfo = AccountInfo;
 
 // ── Helpers ──
@@ -281,10 +300,84 @@ export function findArtifactDownloadUrl(raw: string, artifactId: string): string
 
 // ── Chat Parser ──
 
-export function parseChatStream(raw: string): { text: string; threadId: string; responseId: string } {
+/**
+ * Recursively extract readable text from a rich-doc element list (`Os[]`)
+ * inside a `thought` block (`w2a` at element[8]).
+ */
+function extractRichDocElementsText(elements: unknown[]): string {
+  const parts: string[] = [];
+  for (const el of elements) {
+    if (!Array.isArray(el)) continue;
+
+    // Paragraph (field 3 / idx 2 -> j2a): runs at [0] -> textRun at [2] -> content at [0]
+    const para = getArray(el, 2);
+    if (para) {
+      const runs = getArray(para, 0);
+      if (runs) {
+        const lineParts: string[] = [];
+        for (const run of runs) {
+          if (!Array.isArray(run)) continue;
+          const textRun = getArray(run, 2);
+          if (textRun && typeof textRun[0] === 'string') {
+            lineParts.push(textRun[0]);
+          }
+        }
+        const line = lineParts.join('').trim();
+        if (line) parts.push(line);
+      }
+      continue;
+    }
+
+    // Code block (field 7 / idx 6 -> t2a): content at [0]
+    const codeBlock = getArray(el, 6);
+    if (codeBlock && typeof codeBlock[0] === 'string' && codeBlock[0].trim()) {
+      parts.push(codeBlock[0].trim());
+      continue;
+    }
+
+    // Nested thought block (field 9 / idx 8 -> w2a): [elements[], header?]
+    const nestedThought = getArray(el, 8);
+    if (nestedThought) {
+      const text = extractThoughtBlockText(nestedThought);
+      if (text) parts.push(text);
+    }
+  }
+  return parts.join('\n');
+}
+
+function extractThoughtBlockText(thoughtBlock: unknown[]): string {
+  const parts: string[] = [];
+  const header = typeof thoughtBlock[1] === 'string' ? thoughtBlock[1].trim() : '';
+  if (header) parts.push(header);
+  const childElements = getArray(thoughtBlock, 0);
+  if (childElements) {
+    const body = extractRichDocElementsText(childElements);
+    if (body) parts.push(body);
+  }
+  return parts.join('\n');
+}
+
+function extractThinkingFromDoc(doc: unknown[] | null): string {
+  if (!doc) return '';
+  const bodyElements = getArray(doc, 0, 0);
+  if (!bodyElements) return '';
+  const blocks: string[] = [];
+  for (const el of bodyElements) {
+    if (!Array.isArray(el)) continue;
+    const thought = getArray(el, 8);
+    if (thought) {
+      const text = extractThoughtBlockText(thought);
+      if (text) blocks.push(text);
+    }
+  }
+  return blocks.join('\n\n');
+}
+
+export function parseChatStream(raw: string): { text: string; thinking?: string; threadId: string; responseId: string } {
   const inners = extractAllInner(raw);
 
   let lastText = '';
+  let lastThinking = '';
   let threadId = '';
   let responseId = '';
 
@@ -292,9 +385,25 @@ export function parseChatStream(raw: string): { text: string; threadId: string; 
     if (!Array.isArray(inner)) continue;
     const payload = Array.isArray(inner[0]) ? inner[0] as unknown[] : inner;
     const text = typeof payload[0] === 'string' ? payload[0] : '';
-    if (text) {
+    const doc = getArray(payload, 4);
+    const docType = doc && typeof doc[4] === 'number' ? doc[4] : 0;
+
+    // Extract structured Gemini 4 thought blocks (Ys.body.content[].thought)
+    const docThinking = extractThinkingFromDoc(doc);
+    if (docThinking) {
+      lastThinking = docThinking;
+    }
+
+    // Ys.type === 2 marks a thought-only streaming chunk (not visible answer content).
+    // Capture into thinking without overwriting final answer text.
+    if (docType === 2) {
+      if (!docThinking && text) {
+        lastThinking = text;
+      }
+    } else if (text) {
       lastText = text;
     }
+
     const meta = getArray(payload, 2);
     if (meta) {
       if (typeof meta[0] === 'string' && meta[0]) threadId = meta[0];
@@ -302,13 +411,20 @@ export function parseChatStream(raw: string): { text: string; threadId: string; 
     }
   }
 
-  return { text: lastText, threadId, responseId };
+  return lastThinking
+    ? { text: lastText, thinking: lastThinking, threadId, responseId }
+    : { text: lastText, threadId, responseId };
 }
 
 // ── Chat With Citations Parser ──
 
 interface ChunkDetail {
   sourceId: string | null;
+  sourceType?: CitationSourceType;
+  url?: string;
+  title?: string;
+  knowledgeOriginType?: number;
+  knowledgeOriginId?: string;
   relevance: number | null;
   excerpt: string;
 }
@@ -339,9 +455,28 @@ function buildChunkMap(citationTree: unknown[]): Map<string, ChunkDetail> {
     const relevance = typeof meta[2] === 'number' ? meta[2] : null;
     const excerptRaw = get(meta, 4);
     const excerpt = flattenExcerptTree(excerptRaw);
-    const sourceId = getString(meta, 5, 0, 0, 0) || null;
 
-    map.set(chunkId, { sourceId, relevance, excerpt });
+    // W1a (meta[5]) is a 3-way oneof:
+    //   [0] X1a: Notebook source -> [[sourceId]]
+    //   [1] Y1a: Ephemeral web source -> [[url, title?, domain?]]
+    //   [2] Z1a: KnowledgeOrigin (Connected App / Drive) -> [originType, originId, timestamp?]
+    const sourceId = getString(meta, 5, 0, 0, 0) || null;
+    const webUrl = getString(meta, 5, 1, 0, 0) || undefined;
+    const webTitle = getString(meta, 5, 1, 0, 1) || undefined;
+    const knowledgeOrigin = getArray(meta, 5, 2);
+
+    const detail: ChunkDetail = { sourceId, relevance, excerpt };
+    if (webUrl) {
+      detail.sourceType = 'web';
+      detail.url = webUrl;
+      if (webTitle) detail.title = webTitle;
+    } else if (knowledgeOrigin && typeof knowledgeOrigin[1] === 'string' && knowledgeOrigin[1]) {
+      detail.sourceType = 'knowledge_origin';
+      if (typeof knowledgeOrigin[0] === 'number') detail.knowledgeOriginType = knowledgeOrigin[0];
+      detail.knowledgeOriginId = knowledgeOrigin[1];
+    }
+
+    map.set(chunkId, detail);
   }
   return map;
 }
@@ -382,7 +517,7 @@ export function parseChatWithCitations(raw: string): ChatWithCitationsResult {
 
       const detail = lastChunkMap.get(chunkId);
 
-      citations.push({
+      const citation: ChatCitation = {
         index: i + 1,
         sourceId: detail?.sourceId ?? null,
         relevance: detail?.relevance ?? null,
@@ -390,7 +525,14 @@ export function parseChatWithCitations(raw: string): ChatWithCitationsResult {
         charEnd,
         excerpt: detail?.excerpt ?? '',
         chunkId,
-      });
+      };
+      if (detail?.sourceType) citation.sourceType = detail.sourceType;
+      if (detail?.url) citation.url = detail.url;
+      if (detail?.title) citation.title = detail.title;
+      if (detail?.knowledgeOriginType !== undefined) citation.knowledgeOriginType = detail.knowledgeOriginType;
+      if (detail?.knowledgeOriginId) citation.knowledgeOriginId = detail.knowledgeOriginId;
+
+      citations.push(citation);
     }
   }
 
@@ -542,6 +684,157 @@ export function parseResearchResults(raw: string): { status: number; results: Re
   }
 
   return { status, results, report };
+}
+
+// ── Model Options Parser (EnujNd) ──
+
+/**
+ * Parse LIST_MODEL_OPTIONS (EnujNd) response.
+ * Response: [models: [name, displayName, ?, description][], defaultModelName]
+ */
+export function parseModelOptions(raw: string): ModelOptionsResult {
+  const inner = extractInner(raw);
+  if (!Array.isArray(inner)) return { models: [], defaultModel: '' };
+
+  const items = getArray(inner, 0) ?? [];
+  const models: ModelOption[] = [];
+  for (const item of items) {
+    if (!Array.isArray(item)) continue;
+    const name = typeof item[0] === 'string' ? item[0] : '';
+    if (!name) continue;
+    const displayName = typeof item[1] === 'string' ? item[1] : '';
+    const description = typeof item[3] === 'string' ? item[3] : '';
+    models.push({ name, displayName, description });
+  }
+
+  const defaultModel = typeof inner[1] === 'string' ? inner[1] : '';
+  return { models, defaultModel };
+}
+
+// ── Toolsets / Web Search Toggle Parsers (EEr8Nb / WW9MQ) ──
+
+function extractToolsetId(resourceName: string): string {
+  const segments = resourceName.split('/').filter(Boolean);
+  if (segments[0] === 'toolsets' && segments[1]) return segments[1];
+  if (segments[0] === 'notebooks' && segments[3]) return segments[3];
+  return segments[segments.length - 1] ?? resourceName;
+}
+
+/**
+ * Parse LIST_NOTEBOOK_TOOLSET_PREFERENCES (EEr8Nb) response.
+ * Each item (Xle): [name, preference(1=on,2=off), effectiveState(1=on,2=off), NY]
+ * NY: [toolsetPrefName, Vle([toolsetName, Tle([displayName, description, iconUrl])]), ?, userPref, connStatus(1=connected)]
+ */
+export function parseNotebookToolsets(raw: string): ToolsetPreference[] {
+  const inner = extractInner(raw);
+  if (!Array.isArray(inner)) return [];
+  const entries = getArray(inner, 0) ?? [];
+
+  const result: ToolsetPreference[] = [];
+  for (const entry of entries) {
+    if (!Array.isArray(entry) || typeof entry[0] !== 'string' || !entry[0]) continue;
+    const name = entry[0];
+    const prefCode = typeof entry[1] === 'number' ? entry[1] : 0;
+    const effectiveCode = typeof entry[2] === 'number' ? entry[2] : prefCode;
+    const ny = getArray(entry, 3);
+    const meta = ny ? getArray(ny, 1, 1) : null;
+
+    result.push({
+      name,
+      id: extractToolsetId(name),
+      displayName: meta && typeof meta[0] === 'string' ? meta[0] : extractToolsetId(name),
+      description: meta && typeof meta[1] === 'string' ? meta[1] : '',
+      iconUrl: meta && typeof meta[2] === 'string' ? meta[2] : '',
+      enabled: effectiveCode === 1,
+      connected: ny ? ny[4] === 1 : true,
+    });
+  }
+  return result;
+}
+
+/**
+ * Parse LIST_TOOLSET_PREFERENCES (WW9MQ) response.
+ * Each item (NY): [name, Vle([toolsetName, Tle([displayName, description, iconUrl])]), ?, userPref(1=on,2=off), connStatus(1=connected)]
+ */
+export function parseToolsetPreferences(raw: string): ToolsetPreference[] {
+  const inner = extractInner(raw);
+  if (!Array.isArray(inner)) return [];
+  const entries = getArray(inner, 0) ?? [];
+
+  const result: ToolsetPreference[] = [];
+  for (const entry of entries) {
+    if (!Array.isArray(entry) || typeof entry[0] !== 'string' || !entry[0]) continue;
+    const name = entry[0];
+    const meta = getArray(entry, 1, 1);
+    const effectiveCode = typeof entry[3] === 'number'
+      ? entry[3]
+      : (typeof entry[2] === 'number' ? entry[2] : 0);
+
+    result.push({
+      name,
+      id: extractToolsetId(name),
+      displayName: meta && typeof meta[0] === 'string' ? meta[0] : extractToolsetId(name),
+      description: meta && typeof meta[1] === 'string' ? meta[1] : '',
+      iconUrl: meta && typeof meta[2] === 'string' ? meta[2] : '',
+      enabled: effectiveCode === 1,
+      connected: entry[4] === 1,
+    });
+  }
+  return result;
+}
+
+// ── Quota Summary Parser (EylDcb) ──
+
+function mapQuotaWindowKind(code: number): QuotaWindowKind {
+  if (code === 1) return 'current';
+  if (code === 2) return 'weekly';
+  return 'unknown';
+}
+
+/**
+ * Parse LIST_QUOTA_SUMMARY (EylDcb) response.
+ * Response: [status, windows(cec[]), ?, actions(dec[])]
+ * cec: [?, ?, ?, ?, windowCode(1=current,2=weekly), resetTimestamp([sec, nanos]), percentageUsed, ...]
+ * dec: [actionCode, allowed(bool), remaining?, ?, ?, usageRatio?]
+ */
+export function parseQuotaSummary(raw: string): QuotaSummary {
+  const inner = extractInner(raw);
+  if (!Array.isArray(inner)) return { windows: [], actions: [] };
+
+  const rawWindows = getArray(inner, 1) ?? [];
+  const windows: QuotaWindow[] = [];
+  for (const w of rawWindows) {
+    if (!Array.isArray(w)) continue;
+    const windowCode = typeof w[4] === 'number' ? w[4] : 0;
+    const percentageUsed = typeof w[6] === 'number' ? w[6] : 0;
+    const ts = getArray(w, 5);
+    const resetSec = ts && typeof ts[0] === 'number' ? ts[0] : undefined;
+
+    const entry: QuotaWindow = {
+      window: mapQuotaWindowKind(windowCode),
+      windowCode,
+      percentageUsed,
+    };
+    if (resetSec !== undefined) {
+      entry.resetAt = new Date(resetSec * 1000).toISOString();
+    }
+    windows.push(entry);
+  }
+
+  const rawActions = getArray(inner, 3) ?? [];
+  const actions: QuotaActionStatus[] = [];
+  for (const a of rawActions) {
+    if (!Array.isArray(a) || typeof a[0] !== 'number') continue;
+    const entry: QuotaActionStatus = {
+      action: a[0],
+      allowed: a[1] === true,
+    };
+    if (typeof a[2] === 'number') entry.remaining = a[2];
+    if (typeof a[5] === 'number') entry.usageRatio = a[5];
+    actions.push(entry);
+  }
+
+  return { windows, actions };
 }
 
 // Re-export Boq utilities

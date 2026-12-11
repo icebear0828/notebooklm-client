@@ -106,7 +106,8 @@ describe('CurlTransport', () => {
 
     expect(headerValues.some((h: string) => h.includes('X-Same-Domain: 1'))).toBe(true);
     expect(headerValues.some((h: string) => h.includes('Sec-Fetch-Mode: cors'))).toBe(true);
-    expect(headerValues.some((h: string) => h.includes('Origin: https://notebooklm.google.com'))).toBe(true);
+    expect(headerValues.some((h: string) => h.includes('Origin: https://notebook.google.com'))).toBe(true);
+    expect(headerValues.some((h: string) => h.includes('Referer: https://notebook.google.com/'))).toBe(true);
   });
 
   it('should throw on non-2xx status', async () => {
@@ -117,6 +118,27 @@ describe('CurlTransport', () => {
 
     transport = new CurlTransport({ session: makeSession(), binaryPath: 'curl_chrome131' });
     await expect(transport.execute(makeRequest())).rejects.toThrow('HTTP 403');
+  });
+
+  it('should retry on transient TLS handshake error (curl exit 35)', async () => {
+    let callCount = 0;
+    setupMock((_cmd, args, _opts, cb) => {
+      if (args[0] === '--version') {
+        cb(null, 'curl 8.1.0', '');
+        return;
+      }
+      callCount++;
+      if (callCount === 1) {
+        cb(new Error('Command failed: curl: (35) TLS connect error: OPENSSL_internal'), '', 'curl: (35) TLS connect error');
+      } else {
+        cb(null, 'recovered-body\n200', '');
+      }
+    });
+
+    transport = new CurlTransport({ session: makeSession(), binaryPath: 'curl_chrome131' });
+    const result = await transport.execute(makeRequest());
+    expect(result).toBe('recovered-body');
+    expect(callCount).toBe(2);
   });
 
   it('should retry with refreshed session on 401', async () => {

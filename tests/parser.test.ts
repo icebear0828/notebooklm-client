@@ -12,6 +12,10 @@ import {
   parseSourceSummary,
   parseStudioConfig,
   parseQuota,
+  parseQuotaSummary,
+  parseModelOptions,
+  parseNotebookToolsets,
+  parseToolsetPreferences,
   parseResearchResults,
 } from '../src/parser.js';
 
@@ -198,6 +202,63 @@ describe('parseChatStream', () => {
     expect(result.text).toBe('Here is my full answer about TypeScript.');
     expect(result.threadId).toBe('thread-1');
     expect(result.responseId).toBe('resp-1');
+    expect(result.thinking).toBeUndefined();
+  });
+
+  it('extracts Gemini 4 thinking chain without letting thought-only chunks overwrite answer text', () => {
+    // Thought-only doc chunk: Ys[4] === 2
+    const thoughtElement = [
+      0, 20, null, null, null, null, null, null,
+      [
+        // thought.elements: paragraph at [2] -> runs at [0] -> textRun at [2] -> content at [0]
+        [[0, 20, [[[0, 20, ['Checking source 1.']]]]]],
+        'Analyzing sources',
+      ],
+    ];
+    const thoughtChunk = [[
+      'Internal reasoning text',
+      null,
+      ['thread-g4', 'resp-g4', 1],
+      null,
+      [[[thoughtElement], []], null, null, [], 2],
+    ]];
+    const answerChunk = [[
+      'Final grounded answer.',
+      null,
+      ['thread-g4', 'resp-g4', 2],
+      null,
+      [[[thoughtElement, [0, 22, [[[0, 22, ['Final grounded answer.']]]]]], []], null, null, [], 1],
+    ]];
+
+    const raw = ")]}'\n999\n" + JSON.stringify([
+      ['wrb.fr', null, JSON.stringify(thoughtChunk), null],
+      ['wrb.fr', null, JSON.stringify(answerChunk), null],
+    ]);
+
+    const result = parseChatStream(raw);
+    expect(result.text).toBe('Final grounded answer.');
+    expect(result.thinking).toContain('Analyzing sources');
+    expect(result.thinking).toContain('Checking source 1.');
+    expect(result.threadId).toBe('thread-g4');
+    expect(result.responseId).toBe('resp-g4');
+  });
+
+  it('returns empty text when stream only contains thought-only chunks (Ys.type === 2)', () => {
+    const thoughtOnlyChunk = [[
+      'Still reasoning...',
+      null,
+      ['thread-g4', 'resp-g4', 1],
+      null,
+      [[[], []], null, null, [], 2],
+    ]];
+    const raw = ")]}'\n999\n" + JSON.stringify([
+      ['wrb.fr', null, JSON.stringify(thoughtOnlyChunk), null],
+    ]);
+
+    const result = parseChatStream(raw);
+    expect(result.text).toBe('');
+    expect(result.thinking).toBe('Still reasoning...');
+    expect(result.threadId).toBe('thread-g4');
   });
 });
 
@@ -333,6 +394,48 @@ describe('parseChatWithCitations', () => {
     expect(result.citations[1]!.chunkId).toBe('chunk-abc');
     expect(result.citations[1]!.charStart).toBe(80);
   });
+
+  it('extracts web search citations and knowledge origin citations from W1a oneof branches', () => {
+    const inlineRefs = [
+      [['chunk-web'], [null, 0, 20]],
+      [['chunk-drive'], [null, 25, 45]],
+    ];
+    const retrievalChunks = [
+      // meta[5][1][0] = EphemeralWebsite [url, title, domain]
+      [['chunk-web'], [null, null, 0.91, [[null, 0, 50]], ['Web snippet.'], [null, [['https://blog.google/gemini-4', 'Gemini 4 Announcement', 'blog.google']]]]],
+      // meta[5][2] = KnowledgeOrigin [originType, originId]
+      [['chunk-drive'], [null, null, 0.85, [[null, 0, 40]], ['Drive doc excerpt.'], [null, null, [2, 'drive-file-123']]]],
+    ];
+
+    const raw = buildChatWithCitations('Web [1] and Drive [2].', 't-w', 'r-w', inlineRefs, retrievalChunks);
+    const result = parseChatWithCitations(raw);
+
+    expect(result.citations).toHaveLength(2);
+    expect(result.citations[0]).toEqual({
+      index: 1,
+      sourceId: null,
+      sourceType: 'web',
+      url: 'https://blog.google/gemini-4',
+      title: 'Gemini 4 Announcement',
+      relevance: 0.91,
+      charStart: 0,
+      charEnd: 20,
+      excerpt: 'Web snippet.',
+      chunkId: 'chunk-web',
+    });
+    expect(result.citations[1]).toEqual({
+      index: 2,
+      sourceId: null,
+      sourceType: 'knowledge_origin',
+      knowledgeOriginType: 2,
+      knowledgeOriginId: 'drive-file-123',
+      relevance: 0.85,
+      charStart: 25,
+      charEnd: 45,
+      excerpt: 'Drive doc excerpt.',
+      chunkId: 'chunk-drive',
+    });
+  });
 });
 
 describe('parseSourceSummary', () => {
@@ -442,5 +545,145 @@ describe('parseResearchResults', () => {
     const { status, results } = parseResearchResults(raw);
     expect(status).toBe(0);
     expect(results).toHaveLength(0);
+  });
+});
+
+describe('parseModelOptions (EnujNd)', () => {
+  it('extracts available models and default model name', () => {
+    const raw = wrapEnvelope('EnujNd', [
+      [
+        ['models/gemini-4-flash', 'Fast', null, 'Quick everyday answers'],
+        ['models/gemini-4-pro', 'Thinking', null, 'Deep reasoning with Gemini 4'],
+      ],
+      'models/gemini-4-pro',
+    ]);
+    const result = parseModelOptions(raw);
+    expect(result.defaultModel).toBe('models/gemini-4-pro');
+    expect(result.models).toEqual([
+      { name: 'models/gemini-4-flash', displayName: 'Fast', description: 'Quick everyday answers' },
+      { name: 'models/gemini-4-pro', displayName: 'Thinking', description: 'Deep reasoning with Gemini 4' },
+    ]);
+  });
+
+  it('returns empty list for null payload', () => {
+    const raw = wrapEnvelope('EnujNd', null);
+    expect(parseModelOptions(raw)).toEqual({ models: [], defaultModel: '' });
+  });
+});
+
+describe('parseNotebookToolsets (EEr8Nb) & parseToolsetPreferences (WW9MQ)', () => {
+  it('extracts per-notebook toolsets including Web search toggle state', () => {
+    const raw = wrapEnvelope('EEr8Nb', [
+      [
+        [
+          'notebooks/nb-1/toolsetPreferences/web_search',
+          2, // preference = disabled
+          2, // effectiveState = disabled
+          [
+            'toolsets/web_search',
+            ['toolsets/web_search', ['Web', 'Search the web for answers', 'https://icon/web.svg']],
+            null,
+            1,
+            1, // connectionStatus = connected
+          ],
+        ],
+        [
+          'notebooks/nb-1/toolsetPreferences/google_drive',
+          1, // enabled
+          1, // effectiveState = enabled
+          [
+            'toolsets/google_drive',
+            ['toolsets/google_drive', ['Google Drive', 'Search Drive files', 'https://icon/drive.svg']],
+            null,
+            1,
+            1,
+          ],
+        ],
+      ],
+    ]);
+
+    const toolsets = parseNotebookToolsets(raw);
+    expect(toolsets).toHaveLength(2);
+    expect(toolsets[0]).toEqual({
+      name: 'notebooks/nb-1/toolsetPreferences/web_search',
+      id: 'web_search',
+      displayName: 'Web',
+      description: 'Search the web for answers',
+      iconUrl: 'https://icon/web.svg',
+      enabled: false,
+      connected: true,
+    });
+    expect(toolsets[1]!.id).toBe('google_drive');
+    expect(toolsets[1]!.enabled).toBe(true);
+  });
+
+  it('extracts global toolset preferences from WW9MQ including /preference suffix and default effective state', () => {
+    const raw = wrapEnvelope('WW9MQ', [
+      [
+        [
+          'toolsets/7d8b6f2a-4c91-4e3b-9a15-8f2c4d6e0b31/preference',
+          ['toolsets/7d8b6f2a-4c91-4e3b-9a15-8f2c4d6e0b31', ['网页', 'Web grounding', 'https://www.gstatic.com/tailwind/_/static/external_logos/web_search_logo.png']],
+          1,    // effective state = enabled
+          null, // no override
+          1,    // connected
+        ],
+      ],
+    ]);
+    const prefs = parseToolsetPreferences(raw);
+    expect(prefs).toEqual([
+      {
+        name: 'toolsets/7d8b6f2a-4c91-4e3b-9a15-8f2c4d6e0b31/preference',
+        id: '7d8b6f2a-4c91-4e3b-9a15-8f2c4d6e0b31',
+        displayName: '网页',
+        description: 'Web grounding',
+        iconUrl: 'https://www.gstatic.com/tailwind/_/static/external_logos/web_search_logo.png',
+        enabled: true,
+        connected: true,
+      },
+    ]);
+  });
+});
+
+describe('parseQuotaSummary (EylDcb)', () => {
+  it('extracts rolling/weekly usage windows and per-action quota statuses', () => {
+    const resetSec = 1796950800; // 2026-12-11T01:00:00.000Z
+    const raw = wrapEnvelope('EylDcb', [
+      1, // status
+      [
+        // cec: [0..3 unused, 4=window(1=current,2=weekly), 5=[sec,nanos], 6=percentageUsed, 7=secondary]
+        [null, null, null, null, 1, [resetSec, 0], 42.5, 0],
+        [null, null, null, null, 2, [resetSec + 86400, 0], 18, 0],
+      ],
+      null,
+      [
+        // dec: [0=action, 1=allowed, 2=remaining, 3=sGb, 4=k3c, 5=ratio]
+        [16, true, 10, 1, 1, 0.4],
+        [18, false, 0, 2, 1, 1.0],
+      ],
+    ]);
+
+    const summary = parseQuotaSummary(raw);
+    expect(summary.windows).toEqual([
+      {
+        window: 'current',
+        windowCode: 1,
+        percentageUsed: 42.5,
+        resetAt: new Date(resetSec * 1000).toISOString(),
+      },
+      {
+        window: 'weekly',
+        windowCode: 2,
+        percentageUsed: 18,
+        resetAt: new Date((resetSec + 86400) * 1000).toISOString(),
+      },
+    ]);
+    expect(summary.actions).toEqual([
+      { action: 16, allowed: true, remaining: 10, usageRatio: 0.4 },
+      { action: 18, allowed: false, remaining: 0, usageRatio: 1.0 },
+    ]);
+  });
+
+  it('returns empty windows and actions for null payload', () => {
+    expect(parseQuotaSummary(wrapEnvelope('EylDcb', null))).toEqual({ windows: [], actions: [] });
   });
 });

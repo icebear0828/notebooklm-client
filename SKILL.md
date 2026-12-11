@@ -43,7 +43,10 @@ All commands use `--transport auto` for headless mode.
 | Add source to existing notebook | `npx notebooklm source add <id> --transport auto --file ./paper.pdf` |
 | Add URL to existing notebook | `npx notebooklm source add <id> --transport auto --url "https://..."` |
 | Delete notebooks | `npx notebooklm delete <id...> --transport auto` |
-| Chat | `npx notebooklm chat <id> --transport auto --question "..."` |
+| Chat | `npx notebooklm chat <id> --transport auto --question "..." [--model <name>] [--with-citations]` |
+| List models | `npx notebooklm models --transport auto` |
+| Usage quota | `npx notebooklm quota --transport auto` |
+| Toolsets / Web toggle | `npx notebooklm toolsets <id> --transport auto` / `npx notebooklm web-search <id> <on\|off> --transport auto` |
 | Podcast from URL | `npx notebooklm audio --transport auto --url "https://..." -o /tmp/audio -l en` |
 | Podcast (debate, short) | `npx notebooklm audio --transport auto --topic "AI" -o /tmp/audio --format debate --length short` |
 | Report (study guide) | `npx notebooklm report --transport auto --url "https://..." -o /tmp/report --template study_guide` |
@@ -54,6 +57,7 @@ All commands use `--transport auto` for headless mode.
 | Flashcards | `npx notebooklm flashcards --transport auto --url "https://..." -o /tmp/flashcards` |
 | Infographic | `npx notebooklm infographic --transport auto --url "https://..." -o /tmp/infographic --style professional` |
 | Data table | `npx notebooklm data-table --transport auto --url "https://..." -o /tmp/table --instructions "Compare by category"` |
+| Comic | `npx notebooklm comic --transport auto --url "https://..." -o /tmp/comic --style default --length one_page` |
 | Analyze content | `npx notebooklm analyze --transport auto --url "https://..." --question "Summarize"` |
 | Diagnose issues | `npx notebooklm diagnose` |
 | Import session | `npx notebooklm import-session <file-or-json>` |
@@ -74,12 +78,13 @@ All commands use `--transport auto` for headless mode.
 |---------|------------|
 | `audio` | `--format` (deep_dive/brief/critique/debate), `--length` (short/default/long), `--instructions`, `-l`, `--keep-notebook` |
 | `report` | `--template` (briefing_doc/study_guide/blog_post/custom), `--instructions`, `-l` |
-| `video` | `--format` (explainer/brief/cinematic), `--style` (auto/classic/whiteboard/kawaii/anime/watercolor/retro_print), `--instructions`, `-l` |
+| `video` | `--format` (explainer/brief/cinematic/short/whiteboard_animation), `--style` (auto/classic/whiteboard/kawaii/anime/watercolor/retro_print), `--instructions`, `-l` |
 | `quiz` | `--instructions`, `--quantity` (fewer/standard), `--difficulty` (easy/medium/hard) |
 | `flashcards` | `--instructions`, `--quantity`, `--difficulty` |
-| `infographic` | `--orientation` (landscape/portrait/square), `--detail` (concise/standard/detailed), `--style` (sketch_note/professional/bento_grid), `--instructions`, `-l` |
+| `infographic` | `--orientation` (landscape/portrait/square), `--detail` (concise/standard/detailed), `--style` (auto/sketch_note/professional/bento_grid/editorial/instructional/bricks/clay/anime/kawaii/scientific), `--instructions`, `-l` |
 | `slides` | `--format` (detailed/presenter), `--length` (default/short), `--instructions`, `-l` |
 | `data-table` | `--instructions` (describe table structure), `-l` |
+| `comic` | `--style` (default/watercolor/kawaii/fantasy), `--orientation` (landscape/portrait), `--length` (one_page/medium/long), `--instructions`, `-l` |
 
 All generation commands require `-o, --output <dir>`.
 
@@ -93,7 +98,7 @@ NOTEBOOKLM_HOME=~/.notebooklm-work npx notebooklm list --transport auto
 
 ## Autonomy Rules
 
-**Run automatically:** `list`, `detail`, `diagnose`
+**Run automatically:** `list`, `detail`, `diagnose`, `models`, `quota`, `toolsets`
 
 **Ask before running:** generation commands (long-running, creates notebook), `source add` (modifies user's notebook), `delete` (irreversible)
 
@@ -156,7 +161,7 @@ a fresh document rather than creating a new throwaway notebook.
 ## Known Limits
 
 - Audio generation takes 5-10 minutes
-- Daily generation limits exist per type (audio, video, slides, etc.) — no API to check remaining
+- Usage quota windows (current & weekly %) can be checked via `npx notebooklm quota --transport auto`
 - Studio types are dynamic — Google may add/remove types anytime
 - Session auto-refreshes; re-export if auth errors persist
 - **Download requires re-export after update** — if you updated notebooklm-client, re-run `export-session` to get domain-scoped cookies for CDN downloads

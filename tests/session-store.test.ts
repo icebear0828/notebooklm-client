@@ -308,6 +308,100 @@ describe('session-store', () => {
       const saved = await loadSession(savePath);
       expect(saved?.at).toBe('recovered-csrf-token');
     });
+
+    it('should fetch notebook.google.com with redirect following (-L)', async () => {
+      const fakeHtml = `"SNlM0e":"token-nbg","cfb2h":"bl-nbg","FdrFJe":"fsid-nbg"`;
+      const calls = captureCurlCalls(curlOutput({ status: 200, body: fakeHtml }));
+
+      const refreshed = await refreshTokens(makeSession(), join(tmpDir, 'nbg.json'));
+
+      expect(refreshed.at).toBe('token-nbg');
+      expect(calls).toHaveLength(1);
+      expect(calls[0]!.args).toContain('https://notebook.google.com/');
+      expect(calls[0]!.args).toContain('-L');
+    });
+
+    it('should parse final response block after HTTP proxy CONNECT tunnel and 301 redirect', async () => {
+      const fakeHtml = `<script>window.WIZ_global_data = {"SNlM0e":"proxy-redirect-token","cfb2h":"boq_labs-tailwind-frontend_20261209.08_p0","FdrFJe":"777"};</script>`;
+      const multiHeaderStdout = [
+        'HTTP/1.1 200 Connection established',
+        '',
+        'HTTP/2 301',
+        'location: https://notebook.google.com/',
+        'set-cookie: NID=hop1; path=/; HttpOnly',
+        '',
+        'HTTP/2 200',
+        'set-cookie: SID=hop2; path=/; HttpOnly',
+        '',
+        fakeHtml,
+      ].join('\r\n');
+
+      setCurlResponse(multiHeaderStdout);
+      const refreshed = await refreshTokens(makeSession(), join(tmpDir, 'proxy-redir.json'), 'http://127.0.0.1:7890');
+
+      expect(refreshed.at).toBe('proxy-redirect-token');
+      expect(refreshed.bl).toBe('boq_labs-tailwind-frontend_20261209.08_p0');
+      expect(refreshed.cookies).toContain('NID=hop1');
+      expect(refreshed.cookies).toContain('SID=hop2');
+    });
+
+    it('should preserve domain-scoped cookieJar entries across refreshTokens', async () => {
+      const fakeHtml = `"SNlM0e":"token-jar","cfb2h":"bl-jar","FdrFJe":"fsid-jar"`;
+      setCurlResponse(curlOutput({
+        status: 200,
+        setCookies: ['SID=updated-sid; Domain=.google.com; Path=/; Secure'],
+        body: fakeHtml,
+      }));
+
+      const session = makeSession({
+        cookies: 'SID=old-sid; OSID=nb-osid',
+        cookieJar: [
+          { name: 'SID', value: 'old-sid', domain: '.google.com', path: '/', secure: true, httpOnly: true },
+          { name: 'OSID', value: 'nb-osid', domain: 'notebook.google.com', path: '/', secure: true, httpOnly: true },
+        ],
+      });
+
+      const refreshed = await refreshTokens(session, join(tmpDir, 'jar.json'));
+      const osid = refreshed.cookieJar?.find((c) => c.name === 'OSID');
+      const sid = refreshed.cookieJar?.find((c) => c.name === 'SID');
+      expect(osid?.domain).toBe('notebook.google.com');
+      expect(osid?.value).toBe('nb-osid');
+      expect(sid?.domain).toBe('.google.com');
+      expect(sid?.value).toBe('updated-sid');
+    });
+
+    it('should retry on transient TLS handshake error (curl exit 35)', async () => {
+      const fakeHtml = `"SNlM0e":"token-tls-retry","cfb2h":"bl-tls","FdrFJe":"fsid-tls"`;
+      let callCount = 0;
+      vi.mocked(execFile).mockImplementation(((cmd: string, args: readonly string[], optsOrCb: unknown, cb?: unknown) => {
+        callCount++;
+        const callback = (typeof optsOrCb === 'function' ? optsOrCb : cb) as ExecFileCallback;
+        if (callCount === 1) {
+          setImmediate(() => callback(new Error('Command failed: curl: (35) TLS connect error: OPENSSL_internal'), '', 'curl: (35)'));
+        } else {
+          setImmediate(() => callback(null, curlOutput({ status: 200, body: fakeHtml }), ''));
+        }
+        return {} as ReturnType<typeof execFile>;
+      }) as never);
+
+      const refreshed = await refreshTokens(makeSession(), join(tmpDir, 'tls-retry.json'), 'http://127.0.0.1:7890');
+      expect(refreshed.at).toBe('token-tls-retry');
+      expect(callCount).toBe(2);
+    });
+
+    it('should surface real HTTP error status after proxy CONNECT 200', async () => {
+      const proxyErrStdout = [
+        'HTTP/1.1 200 Connection established',
+        '',
+        'HTTP/2 403',
+        '',
+        'Forbidden',
+      ].join('\r\n');
+
+      setCurlResponse(proxyErrStdout);
+      await expect(refreshTokens(makeSession(), join(tmpDir, 'proxy-403.json'), 'http://127.0.0.1:7890'))
+        .rejects.toThrow('HTTP 403');
+    });
   });
 
   describe('rotateCookies', () => {
@@ -357,6 +451,19 @@ describe('session-store', () => {
     it('should throw when curl returns non-200', async () => {
       setCurlResponse(curlOutput({ status: 400, body: 'Bad Request' }));
       await expect(rotateCookies(makeSession())).rejects.toThrow('RotateCookies failed: HTTP 400');
+    });
+
+    it('should surface 401 after HTTP proxy CONNECT 200', async () => {
+      const proxy401 = [
+        'HTTP/1.1 200 Connection established',
+        '',
+        'HTTP/2 401',
+        '',
+        'Unauthorized',
+      ].join('\r\n');
+      setCurlResponse(proxy401);
+      await expect(rotateCookies(makeSession(), 'http://127.0.0.1:7890'))
+        .rejects.toThrow('RotateCookies failed: HTTP 401');
     });
   });
 });

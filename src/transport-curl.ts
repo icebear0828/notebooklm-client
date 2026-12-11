@@ -12,6 +12,7 @@ import { platform } from 'node:os';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { SessionError } from './errors.js';
+import { NB_URLS } from './rpc-ids.js';
 import type { Transport, TransportRequest } from './transport.js';
 import type { NotebookRpcSession } from './types.js';
 
@@ -100,10 +101,28 @@ export class CurlTransport implements Transport {
       }
 
       try {
-        const { stdout, stderr } = await execFileAsync(this.binaryPath, args, {
-          timeout: req.timeoutMs ?? 60_000,
-          maxBuffer: 10 * 1024 * 1024,
-        });
+        const execWithTlsRetry = async (): Promise<{ stdout: string; stderr: string }> => {
+          const maxAttempts = 3;
+          for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+            try {
+              return await execFileAsync(this.binaryPath, args, {
+                timeout: req.timeoutMs ?? 60_000,
+                maxBuffer: 10 * 1024 * 1024,
+              });
+            } catch (err) {
+              const msg = err instanceof Error ? err.message : String(err);
+              const isTlsHandshake = /curl:\s*\(35\)|TLS connect error|OPENSSL_internal/i.test(msg);
+              if (isTlsHandshake && attempt < maxAttempts) {
+                await new Promise((r) => setTimeout(r, attempt * 500));
+                continue;
+              }
+              throw err;
+            }
+          }
+          throw new Error('curl-impersonate retry loop exhausted');
+        };
+
+        const { stdout, stderr } = await execWithTlsRetry();
 
         if (stderr && stderr.includes('curl:')) {
           throw new Error(`curl-impersonate error: ${stderr.trim()}`);
@@ -173,8 +192,8 @@ export class CurlTransport implements Transport {
     return {
       'Content-Type': 'application/x-www-form-urlencoded;charset=UTF-8',
       'User-Agent': ua,
-      'Origin': 'https://notebooklm.google.com',
-      'Referer': 'https://notebooklm.google.com/',
+      'Origin': NB_URLS.BASE,
+      'Referer': NB_URLS.DASHBOARD,
       'Accept': '*/*',
       'Accept-Language': 'en-US,en;q=0.9',
       'Sec-Ch-Ua': '"Chromium";v="131", "Not_A Brand";v="24"',

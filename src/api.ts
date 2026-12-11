@@ -9,7 +9,7 @@ import { statSync, readFileSync } from 'node:fs';
 import { resolve, basename } from 'node:path';
 // SessionError used by addFileSource callers — not directly here
 import { parseEnvelopes } from './boq-parser.js';
-import { NB_RPC, NB_URLS, DEFAULT_USER_CONFIG, PLATFORM_WEB } from './rpc-ids.js';
+import { NB_RPC, NB_URLS, DEFAULT_USER_CONFIG, CHAT_USER_CONFIG, PLATFORM_WEB } from './rpc-ids.js';
 import { buildArtifactPayload } from './artifact-payloads.js';
 import {
   parseCreateNotebook,
@@ -24,6 +24,10 @@ import {
   parseSourceSummary,
   parseStudioConfig,
   parseQuota,
+  parseQuotaSummary,
+  parseModelOptions,
+  parseNotebookToolsets,
+  parseToolsetPreferences,
   parseResearchResults,
 } from './parser.js';
 import type { RpcCaller } from './download.js';
@@ -32,12 +36,16 @@ import type {
   NotebookInfo,
   StudioConfig,
   AccountInfo,
+  QuotaSummary,
+  ModelOptionsResult,
+  ToolsetPreference,
   SourceInfo,
   ArtifactInfo,
   ResearchResult,
   ArtifactGenerateOptions,
   LegacyArtifactOptions,
   ChatWithCitationsResult,
+  SendChatOptions,
 } from './types.js';
 
 // Re-export for convenience
@@ -204,8 +212,8 @@ async function scottyUpload(
   const baseHeaders: Record<string, string> = {
     'Accept': '*/*',
     'Cookie': session.cookies,
-    'Origin': 'https://notebooklm.google.com',
-    'Referer': 'https://notebooklm.google.com/',
+    'Origin': NB_URLS.BASE,
+    'Referer': NB_URLS.DASHBOARD,
     'User-Agent': session.userAgent,
     'x-goog-authuser': '0',
   };
@@ -652,25 +660,117 @@ export async function getAccountInfo(callRpc: RpcCaller): Promise<AccountInfo> {
   return parseQuota(raw);
 }
 
+/**
+ * Fetch exact AI usage quota windows (current rolling & weekly percentage + reset time)
+ * and per-action availability via LIST_QUOTA_SUMMARY (EylDcb).
+ */
+export async function getQuotaSummary(callRpc: RpcCaller): Promise<QuotaSummary> {
+  const raw = await callRpc(NB_RPC.LIST_QUOTA_SUMMARY, [[...CHAT_USER_CONFIG]], '/');
+  return parseQuotaSummary(raw);
+}
+
+// ── Models ──
+
+/**
+ * Dynamically list available model options (e.g. Gemini 4 tiers) and the server default
+ * via LIST_MODEL_OPTIONS (EnujNd).
+ */
+export async function listModelOptions(callRpc: RpcCaller): Promise<ModelOptionsResult> {
+  const raw = await callRpc(NB_RPC.LIST_MODEL_OPTIONS, [[...CHAT_USER_CONFIG]], '/');
+  return parseModelOptions(raw);
+}
+
+// ── Toolsets (Web Search Toggle & Connected Apps) ──
+
+/** List per-notebook toolset preferences (Web search, Google Drive, Workspace apps). */
+export async function listNotebookToolsets(
+  callRpc: RpcCaller,
+  notebookId: string,
+): Promise<ToolsetPreference[]> {
+  const raw = await callRpc(
+    NB_RPC.LIST_NOTEBOOK_TOOLSET_PREFERENCES,
+    [`notebooks/${notebookId}`],
+    `/notebook/${notebookId}`,
+  );
+  return parseNotebookToolsets(raw);
+}
+
+/** Enable or disable a specific toolset for a notebook via ToolManagementService (wT2zQ). */
+export async function setNotebookToolsetEnabled(
+  callRpc: RpcCaller,
+  notebookId: string,
+  toolsetIdOrName: string,
+  enabled: boolean,
+): Promise<void> {
+  const resourceName = toolsetIdOrName.startsWith('notebooks/')
+    ? toolsetIdOrName
+    : `notebooks/${notebookId}/toolsetPreferences/${toolsetIdOrName}`;
+  await callRpc(
+    NB_RPC.UPDATE_NOTEBOOK_TOOLSET_PREFERENCE,
+    [[resourceName, enabled ? 1 : 2]],
+    `/notebook/${notebookId}`,
+  );
+}
+
+/**
+ * Toggle Web search grounding on or off for a notebook by dynamically resolving
+ * the notebook's web toolset from LIST_NOTEBOOK_TOOLSET_PREFERENCES.
+ */
+export async function setNotebookWebSearch(
+  callRpc: RpcCaller,
+  notebookId: string,
+  enabled: boolean,
+): Promise<ToolsetPreference> {
+  const toolsets = await listNotebookToolsets(callRpc, notebookId);
+  const webToolset = toolsets.find((t) =>
+    t.iconUrl.toLowerCase().includes('web_search')
+    || t.id.toLowerCase().includes('web')
+    || t.displayName.toLowerCase().includes('web'),
+  );
+  if (!webToolset) {
+    throw new Error(
+      `Web search toolset not found for notebook ${notebookId}. ` +
+      `Available toolsets: ${toolsets.map((t) => t.id).join(', ') || '(none)'}`,
+    );
+  }
+  await setNotebookToolsetEnabled(callRpc, notebookId, webToolset.name, enabled);
+  return { ...webToolset, enabled };
+}
+
+/** List account-level (global) toolset preferences via WW9MQ. */
+export async function listToolsetPreferences(callRpc: RpcCaller): Promise<ToolsetPreference[]> {
+  const raw = await callRpc(NB_RPC.LIST_TOOLSET_PREFERENCES, [], '/');
+  return parseToolsetPreferences(raw);
+}
+
 // ── Chat ──
 
-export async function sendChat(
-  callChatStream: (notebookId: string, message: string, sourceIds: string[]) => Promise<string>,
+export type ChatStreamCaller = (
   notebookId: string,
   message: string,
   sourceIds: string[],
-): Promise<{ text: string; threadId: string }> {
-  const raw = await callChatStream(notebookId, message, sourceIds);
+  options?: SendChatOptions,
+) => Promise<string>;
+
+export async function sendChat(
+  callChatStream: ChatStreamCaller,
+  notebookId: string,
+  message: string,
+  sourceIds: string[],
+  options?: SendChatOptions,
+): Promise<{ text: string; thinking?: string; threadId: string }> {
+  const raw = await callChatStream(notebookId, message, sourceIds, options);
   return parseChatStream(raw);
 }
 
 export async function sendChatWithCitations(
-  callChatStream: (notebookId: string, message: string, sourceIds: string[]) => Promise<string>,
+  callChatStream: ChatStreamCaller,
   notebookId: string,
   message: string,
   sourceIds: string[],
+  options?: SendChatOptions,
 ): Promise<ChatWithCitationsResult> {
-  const raw = await callChatStream(notebookId, message, sourceIds);
+  const raw = await callChatStream(notebookId, message, sourceIds, options);
   return parseChatWithCitations(raw);
 }
 

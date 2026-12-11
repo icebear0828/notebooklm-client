@@ -1,15 +1,26 @@
-import type { ChatWithCitationsResult, SourceInfo } from '../types.js';
+import type { ChatWithCitationsResult, SendChatOptions, SourceInfo } from '../types.js';
 
 export interface ChatCommandClient {
   getNotebookDetail(notebookId: string): Promise<{ sources: Pick<SourceInfo, 'id'>[] }>;
-  sendChat(notebookId: string, question: string, sourceIds: string[]): Promise<{ text: string; threadId: string }>;
-  sendChatWithCitations(notebookId: string, question: string, sourceIds: string[]): Promise<ChatWithCitationsResult>;
+  sendChat(
+    notebookId: string,
+    question: string,
+    sourceIds: string[],
+    options?: SendChatOptions,
+  ): Promise<{ text: string; thinking?: string; threadId: string }>;
+  sendChatWithCitations(
+    notebookId: string,
+    question: string,
+    sourceIds: string[],
+    options?: SendChatOptions,
+  ): Promise<ChatWithCitationsResult>;
 }
 
 export interface ChatCommandOptions {
   question: string;
   sourceIds?: string;
   withCitations?: boolean;
+  model?: string;
 }
 
 export interface ChatCommandResult {
@@ -48,8 +59,14 @@ export async function runChatCommand(
     };
   }
 
+  const chatOpts: SendChatOptions | undefined = opts.model
+    ? { modelOption: opts.model }
+    : undefined;
+
   if (opts.withCitations) {
-    const result = await client.sendChatWithCitations(notebookId, opts.question, sourceIds);
+    const result = chatOpts
+      ? await client.sendChatWithCitations(notebookId, opts.question, sourceIds, chatOpts)
+      : await client.sendChatWithCitations(notebookId, opts.question, sourceIds);
     if (isEmptyText(result.text)) {
       return emptyTextResult();
     }
@@ -60,7 +77,9 @@ export async function runChatCommand(
     };
   }
 
-  const result = await client.sendChat(notebookId, opts.question, sourceIds);
+  const result = chatOpts
+    ? await client.sendChat(notebookId, opts.question, sourceIds, chatOpts)
+    : await client.sendChat(notebookId, opts.question, sourceIds);
   if (isEmptyText(result.text)) {
     return emptyTextResult();
   }

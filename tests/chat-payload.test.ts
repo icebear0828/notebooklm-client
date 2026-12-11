@@ -84,7 +84,7 @@ const NOTEBOOK_A = '11111111-1111-1111-1111-111111111111';
 const NOTEBOOK_B = '22222222-2222-2222-2222-222222222222';
 
 describe('chat payload — single notebook, multi-turn', () => {
-  it('first turn sends chatHistory=null and turn counter=1', async () => {
+  it('first turn sends chatHistory=null, questionId UUID, modelOption=null, and origin=1', async () => {
     const mock = new MockTransport();
     const c = makeClient(mock);
 
@@ -93,11 +93,14 @@ describe('chat payload — single notebook, multi-turn', () => {
     const payload = mock.lastChatPayload();
     expect(payload[2]).toBeNull();             // chatHistory MUST be null on first call
     expect(payload[4]).toBe('default-thread-uuid'); // threadId resolved via hPTbtc
+    expect(typeof payload[5]).toBe('string');  // field 6: client question UUID
+    expect((payload[5] as string).length).toBeGreaterThan(0);
+    expect(payload[6]).toBeNull();             // field 7: modelOption (null = server default)
     expect(payload[7]).toBe(NOTEBOOK_A);
-    expect(payload[8]).toBe(1);                // turn counter
+    expect(payload[8]).toBe(1);                // field 9: origin enum (1 = user query box)
   });
 
-  it('second turn sends accumulated history (newest-first, assistant before user) and turn=2', async () => {
+  it('second turn sends accumulated history (newest-first, assistant before user) and keeps origin=1', async () => {
     const mock = new MockTransport();
     mock.chatStreamText = 'first reply';
     const c = makeClient(mock);
@@ -113,10 +116,10 @@ describe('chat payload — single notebook, multi-turn', () => {
       ['first question', null, 1],
     ]);
     expect(payload[4]).toBe('default-thread-uuid');
-    expect(payload[8]).toBe(2);
+    expect(payload[8]).toBe(1);
   });
 
-  it('third turn keeps newest-first ordering and turn=3', async () => {
+  it('third turn keeps newest-first ordering and keeps origin=1', async () => {
     const mock = new MockTransport();
     const c = makeClient(mock);
 
@@ -134,7 +137,7 @@ describe('chat payload — single notebook, multi-turn', () => {
       ['A1', null, 2],
       ['Q1', null, 1],
     ]);
-    expect(payload[8]).toBe(3);
+    expect(payload[8]).toBe(1);
   });
 
   it('skips assistant entry if reply text is empty (only user message recorded)', async () => {
@@ -150,7 +153,33 @@ describe('chat payload — single notebook, multi-turn', () => {
     expect(payload[2]).toEqual([
       ['Q1', null, 1],
     ]);
-    expect(payload[8]).toBe(2);
+    expect(payload[8]).toBe(1);
+  });
+
+  it('forwards modelOption, origin, and questionId options for sendChat and sendChatWithCitations', async () => {
+    const mock = new MockTransport();
+    const c = makeClient(mock);
+
+    await c.sendChat(NOTEBOOK_A, 'Use Gemini 4', ['src-1'], {
+      modelOption: 'models/gemini-4-pro',
+      origin: 2,
+      questionId: 'q-uuid-123',
+    });
+
+    const payload1 = mock.lastChatPayload();
+    expect(payload1[5]).toBe('q-uuid-123');
+    expect(payload1[6]).toBe('models/gemini-4-pro');
+    expect(payload1[8]).toBe(2);
+
+    await c.sendChatWithCitations(NOTEBOOK_A, 'Cite with Gemini 4', ['src-1'], {
+      modelOption: 'models/gemini-4-ultra',
+      questionId: 'q-uuid-456',
+    });
+
+    const payload2 = mock.lastChatPayload();
+    expect(payload2[5]).toBe('q-uuid-456');
+    expect(payload2[6]).toBe('models/gemini-4-ultra');
+    expect(payload2[8]).toBe(1);
   });
 });
 
@@ -216,7 +245,7 @@ describe('chat payload — thread resolution', () => {
     ]);
     expect(payload[4]).toBe('thread-A');
     expect(payload[7]).toBe(NOTEBOOK_A);
-    expect(payload[8]).toBe(2);
+    expect(payload[8]).toBe(1);
   });
 
   it('keeps concurrent chats for different notebooks isolated', async () => {
@@ -347,7 +376,7 @@ describe('chat payload — thread resolution', () => {
 });
 
 describe('chat payload — sourceIds and config', () => {
-  it('wraps each sourceId in [[<id>]] and preserves the config tuple', async () => {
+  it('wraps each sourceId in [[<id>]] and sends desktop web userConfig tuple', async () => {
     const mock = new MockTransport();
     const c = makeClient(mock);
 
@@ -355,6 +384,6 @@ describe('chat payload — sourceIds and config', () => {
 
     const payload = mock.lastChatPayload();
     expect(payload[0]).toEqual([[['s1']], [['s2']]]);
-    expect(payload[3]).toEqual([2, null, [1], [1]]);
+    expect(payload[3]).toEqual([2, null, [1], [1, null, null, null, null, null, null, null, null, null, [1, 3]]]);
   });
 });

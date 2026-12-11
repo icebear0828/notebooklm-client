@@ -17,6 +17,7 @@ import {
   saveSlideDeck,
   saveInfographic,
   saveDataTable,
+  saveComic,
 } from './download.js';
 import type { NotebookClient } from './client.js';
 import type {
@@ -43,6 +44,8 @@ import type {
   SlideDeckResult,
   DataTableOptions,
   DataTableResult,
+  ComicOptions,
+  ComicResult,
 } from './types.js';
 
 // ── Source helpers ──
@@ -508,4 +511,39 @@ export async function runDataTable(
 
   onProgress?.({ status: 'completed', message: 'Data table complete!' });
   return { csvPath, notebookUrl: `${NB_URLS.BASE}/notebook/${notebookId}` };
+}
+
+export async function runComic(
+  client: NotebookClient,
+  options: ComicOptions,
+  onProgress?: (p: WorkflowProgress) => void,
+): Promise<ComicResult> {
+  client.ensureConnected();
+
+  onProgress?.({ status: 'creating_notebook', message: 'Creating notebook...' });
+  const { notebookId } = await client.createNotebook();
+
+  onProgress?.({ status: 'adding_source', message: `Adding source (${options.source.type})...` });
+  const sourceIds = await addSourceFromInput(client, notebookId, options.source);
+  await pollSourcesReady(client, notebookId, 120_000);
+
+  onProgress?.({ status: 'generating', message: 'Generating comic...' });
+  const { artifactId } = await client.generateArtifact(notebookId, sourceIds, {
+    type: 'comic',
+    instructions: options.instructions,
+    language: options.language,
+    style: options.style,
+    orientation: options.orientation,
+    length: options.length,
+  });
+
+  onProgress?.({ status: 'generating', message: 'Waiting for comic...' });
+  await pollArtifactReady(client, notebookId, artifactId, 600_000);
+
+  onProgress?.({ status: 'downloading', message: 'Downloading comic...' });
+  const callRpc = client.callBatchExecute.bind(client);
+  const { pdfPath, imagePaths } = await saveComic(callRpc, boundDownloadFn(client), artifactId, options.outputDir);
+
+  onProgress?.({ status: 'completed', message: 'Comic complete!' });
+  return { pdfPath, imagePaths, notebookUrl: `${NB_URLS.BASE}/notebook/${notebookId}` };
 }

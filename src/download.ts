@@ -9,7 +9,7 @@
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { Page } from 'puppeteer-core';
-import { NB_RPC, NB_URLS } from './rpc-ids.js';
+import { NB_RPC, NB_URLS, isNotebookHost } from './rpc-ids.js';
 import { parseEnvelopes } from './boq-parser.js';
 import { getHomeDir } from './paths.js';
 import { humanSleep } from './utils/humanize.js';
@@ -246,7 +246,7 @@ export async function downloadFileHttp(
       '-b', cookiePath,
       '-c', cookiePath,
       '-H', `User-Agent: ${session.userAgent}`,
-      '-H', 'Referer: https://notebooklm.google.com/',
+      '-H', `Referer: ${NB_URLS.DASHBOARD}`,
       '--max-redirs', '20',
     ];
     if (proxy) args.push('-x', proxy);
@@ -346,7 +346,7 @@ export async function downloadAudioBrowser(
   outputDir: string,
 ): Promise<string> {
   const currentUrl = page.url();
-  if (!currentUrl.includes('notebooklm.google.com')) {
+  if (!isNotebookHost(currentUrl)) {
     await page.goto(NB_URLS.DASHBOARD, { waitUntil: 'networkidle2', timeout: 30000 });
   }
 
@@ -520,6 +520,55 @@ export async function saveInfographic(
   if (!imageUrl) throw new Error('Infographic image URL not found in metadata');
 
   return download(imageUrl, outputDir, `infographic_${Date.now()}.png`);
+}
+
+/**
+ * Save comic — poll metadata[38] (field 39, p8a) for PDF URL (`cfg[3]`) and/or
+ * panel image URLs (`cfg[2][i][0][0]`), then download.
+ */
+export async function saveComic(
+  callRpc: RpcCaller,
+  download: DownloadFn,
+  artifactId: string,
+  outputDir: string,
+): Promise<{ pdfPath?: string; imagePaths: string[] }> {
+  const meta = await pollArtifactMetadata(callRpc, artifactId, (m) => {
+    const cfg = m[38];
+    if (!Array.isArray(cfg)) return false;
+    const hasPdf = typeof cfg[3] === 'string' && cfg[3].length > 0;
+    const panels = Array.isArray(cfg[2]) ? cfg[2] as unknown[] : [];
+    const hasPanels = panels.some((p) => Array.isArray(p) && Array.isArray(p[0]) && typeof p[0][0] === 'string' && p[0][0].length > 0);
+    return hasPdf || hasPanels;
+  }, 40);
+
+  const cfg = meta[38] as unknown[];
+  if (!Array.isArray(cfg)) {
+    throw new Error('Comic metadata not ready — PDF/panel URLs not found');
+  }
+
+  const stamp = Date.now();
+  const pdfUrl = typeof cfg[3] === 'string' && cfg[3] ? cfg[3] : undefined;
+  let pdfPath: string | undefined;
+  if (pdfUrl) {
+    pdfPath = await download(pdfUrl, outputDir, `comic_${stamp}.pdf`);
+  }
+
+  const panels = Array.isArray(cfg[2]) ? cfg[2] as unknown[] : [];
+  const imagePaths: string[] = [];
+  for (let i = 0; i < panels.length; i++) {
+    const panel = panels[i];
+    if (!Array.isArray(panel) || !Array.isArray(panel[0])) continue;
+    const imgUrl = typeof panel[0][0] === 'string' ? panel[0][0] : '';
+    if (!imgUrl) continue;
+    const path = await download(imgUrl, outputDir, `comic_${stamp}_panel_${i + 1}.png`);
+    imagePaths.push(path);
+  }
+
+  if (!pdfPath && imagePaths.length === 0) {
+    throw new Error('Comic: no downloadable PDF or panel image URLs found in metadata');
+  }
+
+  return { pdfPath, imagePaths };
 }
 
 /**

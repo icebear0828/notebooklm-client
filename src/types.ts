@@ -15,7 +15,7 @@ export type StudioFeature = 'audio_overview' | 'mind_map' | 'flashcards';
 export type AudioStyleFormat = 'deep_dive' | 'brief' | 'critique' | 'debate';
 export type AudioLength = 'short' | 'default' | 'long';
 
-export type VideoFormat = 'explainer' | 'brief' | 'cinematic';
+export type VideoFormat = 'explainer' | 'brief' | 'cinematic' | 'short' | 'whiteboard_animation';
 export type VideoStyle = 'auto' | 'classic' | 'whiteboard' | 'kawaii' | 'anime' | 'watercolor' | 'retro_print';
 
 export type ReportTemplate = 'briefing_doc' | 'study_guide' | 'blog_post' | 'custom';
@@ -25,10 +25,25 @@ export type QuizDifficulty = 'easy' | 'medium' | 'hard';
 
 export type InfographicOrientation = 'landscape' | 'portrait' | 'square';
 export type InfographicDetail = 'concise' | 'standard' | 'detailed';
-export type InfographicStyle = 'sketch_note' | 'professional' | 'bento_grid';
+export type InfographicStyle =
+  | 'auto'
+  | 'sketch_note'
+  | 'professional'
+  | 'bento_grid'
+  | 'editorial'
+  | 'instructional'
+  | 'bricks'
+  | 'clay'
+  | 'anime'
+  | 'kawaii'
+  | 'scientific';
 
 export type SlideDeckFormat = 'detailed' | 'presenter';
 export type SlideDeckLength = 'default' | 'short';
+
+export type ComicStyle = 'default' | 'watercolor' | 'kawaii' | 'fantasy';
+export type ComicOrientation = 'landscape' | 'portrait';
+export type ComicLength = 'one_page' | 'medium' | 'long';
 
 export type WorkflowStatus =
   | 'pending'
@@ -124,6 +139,15 @@ export interface DataTableArtifactOptions {
   language?: string;
 }
 
+export interface ComicArtifactOptions {
+  type: 'comic';
+  instructions?: string;
+  language?: string;
+  style?: ComicStyle;
+  orientation?: ComicOrientation;
+  length?: ComicLength;
+}
+
 export type ArtifactGenerateOptions =
   | AudioArtifactOptions
   | ReportArtifactOptions
@@ -132,7 +156,8 @@ export type ArtifactGenerateOptions =
   | FlashcardsArtifactOptions
   | InfographicArtifactOptions
   | SlideDeckArtifactOptions
-  | DataTableArtifactOptions;
+  | DataTableArtifactOptions
+  | ComicArtifactOptions;
 
 /** Legacy options for generateArtifact (backward compat with audio-only callers). */
 export interface LegacyArtifactOptions {
@@ -219,6 +244,16 @@ export interface DataTableOptions {
   language?: string;
 }
 
+export interface ComicOptions {
+  source: SourceInput;
+  outputDir: string;
+  instructions?: string;
+  language?: string;
+  style?: ComicStyle;
+  orientation?: ComicOrientation;
+  length?: ComicLength;
+}
+
 export interface AnalyzeOptions {
   source: SourceInput;
   question: string;
@@ -226,6 +261,16 @@ export interface AnalyzeOptions {
 
 export interface ChatOptions {
   message: string;
+  modelOption?: string;
+}
+
+export interface SendChatOptions {
+  /** Model option resource name from listModelOptions() (omit for server default). */
+  modelOption?: string;
+  /** Request origin enum (default: 1 = user chat input). */
+  origin?: number;
+  /** Client question UUID for background polling / cancel tracking (auto-generated if omitted). */
+  questionId?: string;
 }
 
 // ── Results ──
@@ -277,6 +322,12 @@ export interface DataTableResult {
   notebookUrl: string;
 }
 
+export interface ComicResult {
+  pdfPath?: string;
+  imagePaths: string[];
+  notebookUrl: string;
+}
+
 export interface AnalyzeResult {
   answer: string;
   notebookUrl: string;
@@ -286,9 +337,16 @@ export interface ChatResult {
   response: string;
 }
 
+export type CitationSourceType = 'source' | 'web' | 'knowledge_origin';
+
 export interface ChatCitation {
   index: number;
   sourceId: string | null;
+  sourceType?: CitationSourceType;
+  url?: string;
+  title?: string;
+  knowledgeOriginType?: number;
+  knowledgeOriginId?: string;
   relevance: number | null;
   charStart: number | null;
   charEnd: number | null;
@@ -298,9 +356,56 @@ export interface ChatCitation {
 
 export interface ChatWithCitationsResult {
   text: string;
+  thinking?: string;
   threadId: string;
   responseId: string;
   citations: ChatCitation[];
+}
+
+// ── Models / Toolsets / Usage Quota ──
+
+export interface ModelOption {
+  name: string;
+  displayName: string;
+  description: string;
+}
+
+export interface ModelOptionsResult {
+  models: ModelOption[];
+  defaultModel: string;
+}
+
+export interface ToolsetPreference {
+  /** Resource name (e.g. notebooks/<id>/toolsetPreferences/<toolsetId> or toolsets/<toolsetId>). */
+  name: string;
+  /** Short toolset identifier (last path segment, e.g. 'web_search'). */
+  id: string;
+  displayName: string;
+  description: string;
+  iconUrl: string;
+  enabled: boolean;
+  connected: boolean;
+}
+
+export type QuotaWindowKind = 'current' | 'weekly' | 'unknown';
+
+export interface QuotaWindow {
+  window: QuotaWindowKind;
+  windowCode: number;
+  percentageUsed: number;
+  resetAt?: string;
+}
+
+export interface QuotaActionStatus {
+  action: number;
+  allowed: boolean;
+  remaining?: number;
+  usageRatio?: number;
+}
+
+export interface QuotaSummary {
+  windows: QuotaWindow[];
+  actions: QuotaActionStatus[];
 }
 
 // ── Workflow Progress ──

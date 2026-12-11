@@ -64,10 +64,19 @@ export const NB_RPC = {
   // ── Chat ──
   LIST_CHAT_THREADS: 'hPTbtc',
   GET_CONVERSATION_TURNS: 'khqZz',
+  BATCH_GET_CHAT_TURNS: 'jdjZ0c',
   DELETE_CHAT_THREAD: 'J7Gthc',
   GET_CHAT_SESSION_STATUS: 'oXwmh',
   CANCEL_GENERATION: 'XgrPMd',
   SUGGEST_NEXT_STEPS: 'OcvKNc',
+
+  // ── Models & Toolsets (Web Search / Connected Apps) ──
+  LIST_MODEL_OPTIONS: 'EnujNd',
+  LIST_NOTEBOOK_TOOLSET_PREFERENCES: 'EEr8Nb',
+  UPDATE_NOTEBOOK_TOOLSET_PREFERENCE: 'wT2zQ',
+  LIST_TOOLSET_PREFERENCES: 'WW9MQ',
+  UPDATE_TOOLSET_PREFERENCE: 'FNCTPd',
+  LIST_TOOLSETS: 'x2nnmc',
 
   // ── Sharing ──
   GET_SHARE_STATUS: 'JFMDGd',
@@ -77,6 +86,7 @@ export const NB_RPC = {
   GET_ACCOUNT_INFO: 'ZwVcOc',
   SET_USER_SETTINGS: 'hT54vc',
   GET_ACCOUNT: 'SatQRc',
+  GET_QUOTA: 'gzAChb',
   LIST_QUOTA_SUMMARY: 'EylDcb',
   GET_NOTEBOOK_SUMMARY: 'VfAZjd',
   GET_RECOMMENDED_TOPICS: 'otmP3b',
@@ -90,20 +100,63 @@ export const ARTIFACT_TYPE = {
   VIDEO: 3,
   QUIZ: 4,
   MIND_MAP: 5,
+  FANTASY_MAP: 6,
   INFOGRAPHIC: 7,
   SLIDE_DECK: 8,
   DATA_TABLE: 9,
+  FILE: 10,
+  INTERACTIVE_REPORT: 11,
+  COMIC: 12,
 } as const;
 
+export const NB_HOSTS = ['notebook.google.com', 'notebooklm.google.com'] as const;
+
+/**
+ * Returns true when a URL or bare hostname belongs to Gemini Notebook / NotebookLM
+ * (accepts both notebook.google.com and legacy notebooklm.google.com).
+ */
+export function isNotebookHost(urlOrHost: string): boolean {
+  const trimmed = urlOrHost.trim().toLowerCase();
+  if (!trimmed) return false;
+  if ((NB_HOSTS as readonly string[]).includes(trimmed)) return true;
+  try {
+    const parsed = new URL(trimmed);
+    return (NB_HOSTS as readonly string[]).includes(parsed.hostname.toLowerCase());
+  } catch {
+    return false;
+  }
+}
+
 export const NB_URLS = {
-  BASE: 'https://notebooklm.google.com',
-  DASHBOARD: 'https://notebooklm.google.com/',
-  BATCH_EXECUTE: 'https://notebooklm.google.com/_/LabsTailwindUi/data/batchexecute',
-  CHAT_STREAM: 'https://notebooklm.google.com/_/LabsTailwindUi/data/google.internal.labs.tailwind.orchestration.v1.LabsTailwindOrchestrationService/GenerateFreeFormStreamed',
-  UPLOAD: 'https://notebooklm.google.com/upload/_/',
+  BASE: 'https://notebook.google.com',
+  DASHBOARD: 'https://notebook.google.com/',
+  BATCH_EXECUTE: 'https://notebook.google.com/_/LabsTailwindUi/data/batchexecute',
+  CHAT_STREAM: 'https://notebook.google.com/_/LabsTailwindUi/data/google.internal.labs.tailwind.orchestration.v1.LabsTailwindOrchestrationService/GenerateFreeFormStreamed',
+  UPLOAD: 'https://notebook.google.com/upload/_/',
   ROTATE_COOKIES: 'https://accounts.google.com/RotateCookies',
 } as const;
 
-export const DEFAULT_USER_CONFIG = [2, null, null, [1, null, null, null, null, null, null, null, null, null, [1]], [[2, 1, 3]]] as const;
+/**
+ * Studio / artifact user config (`_.eE()` in boq_labs-tailwind-frontend):
+ * includes supported artifact capability codes in field 5.
+ */
+export const DEFAULT_USER_CONFIG = [
+  2,
+  null,
+  null,
+  [1, null, null, null, null, null, null, null, null, null, [1]],
+  [[1, 25, 4, 8, 10, 14, 2, 3, 6]],
+] as const;
+
+/**
+ * Desktop web user config (`_.oL()` in boq_labs-tailwind-frontend):
+ * used by chat stream, ListModelOptions, and ListQuotaSummary.
+ */
+export const CHAT_USER_CONFIG = [
+  2,
+  null,
+  [1],
+  [1, null, null, null, null, null, null, null, null, null, [1, 3]],
+] as const;
 
 export const PLATFORM_WEB = [2] as const;

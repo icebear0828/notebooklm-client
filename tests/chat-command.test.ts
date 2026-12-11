@@ -129,4 +129,23 @@ describe('runChatCommand', () => {
       citations: [],
     }, null, 2));
   });
+
+  it('forwards --model option to sendChat and sendChatWithCitations', async () => {
+    const client = makeClient({ chatText: 'model reply', citationText: 'model citation reply' });
+
+    const r1 = await runChatCommand(client, 'nb-1', {
+      question: 'Ask with model',
+      model: 'models/gemini-4-pro',
+    });
+    expect(r1.exitCode).toBe(0);
+    expect(client.sendChat).toHaveBeenCalledWith('nb-1', 'Ask with model', ['src-1'], { modelOption: 'models/gemini-4-pro' });
+
+    const r2 = await runChatCommand(client, 'nb-1', {
+      question: 'Cite with model',
+      withCitations: true,
+      model: 'models/gemini-4-ultra',
+    });
+    expect(r2.exitCode).toBe(0);
+    expect(client.sendChatWithCitations).toHaveBeenCalledWith('nb-1', 'Cite with model', ['src-1'], { modelOption: 'models/gemini-4-ultra' });
+  });
 });

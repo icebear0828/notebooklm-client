@@ -304,7 +304,7 @@ const videoCmd = new Command('video')
 
 addBrowserOptions(addSourceOptions(videoCmd))
   .requiredOption('-o, --output <dir>', 'Output directory')
-  .option('--format <fmt>', 'Video format: explainer | brief | cinematic')
+  .option('--format <fmt>', 'Video format: explainer | brief | cinematic | short | whiteboard_animation')
   .option('--style <s>', 'Video style: auto | classic | whiteboard | kawaii | anime | watercolor | retro_print')
   .option('--instructions <text>', 'Custom instructions')
   .option('-l, --language <lang>', 'Output language', 'en')
@@ -404,7 +404,7 @@ addBrowserOptions(addSourceOptions(infographicCmd))
   .option('-l, --language <lang>', 'Output language', 'en')
   .option('--orientation <o>', 'Orientation: landscape | portrait | square')
   .option('--detail <d>', 'Detail level: concise | standard | detailed')
-  .option('--style <s>', 'Style: sketch_note | professional | bento_grid')
+  .option('--style <s>', 'Style: auto | sketch_note | professional | bento_grid | editorial | instructional | bricks | clay | anime | kawaii | scientific')
   .action(async (opts) => {
     const source = buildSource(opts);
     await withClient(opts, async (client) => {
@@ -488,6 +488,41 @@ addBrowserOptions(addSourceOptions(dataTableCmd))
 
 program.addCommand(dataTableCmd);
 
+// ── Comic Command ──
+
+const comicCmd = new Command('comic')
+  .description('Generate a comic (Nano Banana 3)');
+
+addBrowserOptions(addSourceOptions(comicCmd))
+  .requiredOption('-o, --output <dir>', 'Output directory')
+  .option('--instructions <text>', 'Custom instructions / topic focus')
+  .option('-l, --language <lang>', 'Output language', 'en')
+  .option('--style <s>', 'Comic style: default | watercolor | kawaii | fantasy')
+  .option('--orientation <o>', 'Orientation: landscape | portrait')
+  .option('--length <len>', 'Comic length: one_page | medium | long')
+  .action(async (opts) => {
+    const source = buildSource(opts);
+    await withClient(opts, async (client) => {
+      const result = await client.runComic(
+        {
+          source,
+          outputDir: opts.output,
+          instructions: opts.instructions,
+          language: opts.language,
+          style: opts.style,
+          orientation: opts.orientation,
+          length: opts.length,
+        },
+        progressLogger,
+      );
+      if (result.pdfPath) console.log(result.pdfPath);
+      for (const img of result.imagePaths) console.log(img);
+      console.error(`Notebook: ${result.notebookUrl}`);
+    });
+  });
+
+program.addCommand(comicCmd);
+
 // ── List Command ──
 
 const listCmd = new Command('list')
@@ -518,9 +553,13 @@ const ARTIFACT_TYPE_LABEL: Record<number, string> = {
   [ARTIFACT_TYPE.VIDEO]: 'video',
   [ARTIFACT_TYPE.QUIZ]: 'quiz',
   [ARTIFACT_TYPE.MIND_MAP]: 'mind-map',
+  [ARTIFACT_TYPE.FANTASY_MAP]: 'fantasy-map',
   [ARTIFACT_TYPE.INFOGRAPHIC]: 'infographic',
   [ARTIFACT_TYPE.SLIDE_DECK]: 'slides',
   [ARTIFACT_TYPE.DATA_TABLE]: 'data-table',
+  [ARTIFACT_TYPE.FILE]: 'file',
+  [ARTIFACT_TYPE.INTERACTIVE_REPORT]: 'interactive-report',
+  [ARTIFACT_TYPE.COMIC]: 'comic',
 };
 
 function formatDuration(seconds: number): string {
@@ -612,6 +651,7 @@ const chatCmd = new Command('chat')
 addBrowserOptions(chatCmd)
   .requiredOption('--question <q>', 'Question to ask')
   .option('--source-ids <ids>', 'Comma-separated source IDs (default: all)')
+  .option('--model <name>', 'Model option name from `notebooklm models` (default: server default)')
   .option('--with-citations', 'Include per-citation metadata in output')
   .action(async (notebookId: string, opts: Parameters<typeof withClient>[0] & ChatCommandOptions) => {
     await withClient(opts, async (client) => {
@@ -629,6 +669,117 @@ addBrowserOptions(chatCmd)
   });
 
 program.addCommand(chatCmd);
+
+// ── Models Command ──
+
+const modelsCmd = new Command('models')
+  .description('List available chat model options (dynamically fetched from server)');
+
+addBrowserOptions(modelsCmd)
+  .option('--json', 'Output raw JSON')
+  .action(async (opts) => {
+    await withClient(opts, async (client) => {
+      const result = await client.listModelOptions();
+      if (opts.json) {
+        console.log(JSON.stringify(result, null, 2));
+        return;
+      }
+      if (result.models.length === 0) {
+        console.error('No model options returned by server for this account.');
+        return;
+      }
+      for (const m of result.models) {
+        const isDefault = m.name === result.defaultModel ? ' [default]' : '';
+        const desc = m.description ? ` — ${m.description}` : '';
+        console.log(`${m.name}  (${m.displayName})${isDefault}${desc}`);
+      }
+    });
+  });
+
+program.addCommand(modelsCmd);
+
+// ── Quota Command ──
+
+const quotaCmd = new Command('quota')
+  .description('Show AI usage quota summary (current & weekly percentage used + reset times)');
+
+addBrowserOptions(quotaCmd)
+  .option('--json', 'Output raw JSON')
+  .action(async (opts) => {
+    await withClient(opts, async (client) => {
+      const summary = await client.getQuotaSummary();
+      if (opts.json) {
+        console.log(JSON.stringify(summary, null, 2));
+        return;
+      }
+      if (summary.windows.length === 0 && summary.actions.length === 0) {
+        console.error('No usage quota summary returned by server for this account.');
+        return;
+      }
+      for (const w of summary.windows) {
+        const reset = w.resetAt ? ` (resets ${w.resetAt})` : '';
+        console.log(`${w.window}: ${w.percentageUsed}% used${reset}`);
+      }
+      if (summary.actions.length > 0) {
+        console.log(`Actions (${summary.actions.length}):`);
+        for (const a of summary.actions) {
+          const rem = a.remaining !== undefined ? ` remaining=${a.remaining}` : '';
+          console.log(`  action=${a.action}  ${a.allowed ? 'allowed' : 'limit_reached'}${rem}`);
+        }
+      }
+    });
+  });
+
+program.addCommand(quotaCmd);
+
+// ── Toolsets & Web Search Toggle Commands ──
+
+const toolsetsCmd = new Command('toolsets')
+  .description('List connected apps & toolset toggles (including Web search) for a notebook')
+  .argument('<notebook-id>', 'Notebook ID');
+
+addBrowserOptions(toolsetsCmd)
+  .option('--json', 'Output raw JSON')
+  .action(async (notebookId: string, opts) => {
+    await withClient(opts, async (client) => {
+      const toolsets = await client.listNotebookToolsets(notebookId);
+      if (opts.json) {
+        console.log(JSON.stringify(toolsets, null, 2));
+        return;
+      }
+      if (toolsets.length === 0) {
+        console.error('No toolsets returned for this notebook.');
+        return;
+      }
+      for (const t of toolsets) {
+        const status = t.enabled ? 'ON ' : 'OFF';
+        const desc = t.description ? ` — ${t.description}` : '';
+        console.log(`[${status}] ${t.id}  (${t.displayName})${desc}`);
+      }
+    });
+  });
+
+program.addCommand(toolsetsCmd);
+
+const webSearchCmd = new Command('web-search')
+  .description('Toggle Web search grounding on or off for a notebook')
+  .argument('<notebook-id>', 'Notebook ID')
+  .argument('<state>', 'on | off');
+
+addBrowserOptions(webSearchCmd)
+  .action(async (notebookId: string, state: string, opts) => {
+    const normalized = state.trim().toLowerCase();
+    if (normalized !== 'on' && normalized !== 'off') {
+      throw new Error(`Invalid state "${state}": expected "on" or "off"`);
+    }
+    const enabled = normalized === 'on';
+    await withClient(opts, async (client) => {
+      const updated = await client.setNotebookWebSearch(notebookId, enabled);
+      console.log(`${updated.displayName} (${updated.id}): ${updated.enabled ? 'ON' : 'OFF'}`);
+    });
+  });
+
+program.addCommand(webSearchCmd);
 
 // ── Diagnose Command ──
 
@@ -720,6 +871,15 @@ const diagnoseCmd = new Command('diagnose')
           console.log(`  Words:     max ${account.sourceWordLimit}/source`);
         } catch {
           console.log('  Account:   FAILED');
+        }
+        try {
+          const summary = await client.getQuotaSummary();
+          for (const w of summary.windows) {
+            const reset = w.resetAt ? ` (resets ${w.resetAt})` : '';
+            console.log(`  Usage(${w.window}): ${w.percentageUsed}%${reset}`);
+          }
+        } catch {
+          // Optional feature gated by account flag
         }
       } catch (err) {
         console.log(`  Status:    FAILED`);

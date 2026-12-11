@@ -50,8 +50,10 @@ export type {
   InfographicOptions,
   SlideDeckOptions,
   DataTableOptions,
+  ComicOptions,
   AnalyzeOptions,
   ChatOptions,
+  SendChatOptions,
   BrowserLaunchOptions,
 
   // Workflow Results
@@ -64,8 +66,10 @@ export type {
   InfographicResult,
   SlideDeckResult,
   DataTableResult,
+  ComicResult,
   AnalyzeResult,
   ChatResult,
+  CitationSourceType,
   ChatCitation,
   ChatWithCitationsResult,
 
@@ -80,6 +84,7 @@ export type {
   InfographicArtifactOptions,
   SlideDeckArtifactOptions,
   DataTableArtifactOptions,
+  ComicArtifactOptions,
 
   // Data
   NotebookInfo,
@@ -90,6 +95,13 @@ export type {
   StudioDocType,
   AccountInfo,
   QuotaInfo,
+  QuotaWindow,
+  QuotaWindowKind,
+  QuotaActionStatus,
+  QuotaSummary,
+  ModelOption,
+  ModelOptionsResult,
+  ToolsetPreference,
   NotebookSession,
   NotebookRpcSession,
   WorkflowProgress,
@@ -115,6 +127,9 @@ export type {
   InfographicStyle,
   SlideDeckFormat,
   SlideDeckLength,
+  ComicStyle,
+  ComicOrientation,
+  ComicLength,
   WorkflowStatus,
 } from './types.js';
 
@@ -122,4 +137,12 @@ export { REPORT_TEMPLATES } from './artifact-payloads.js';
 
 export { SessionError, BrowserError, UserDisplayableError } from './errors.js';
 export { parseEnvelopes, stripSafetyPrefix } from './boq-parser.js';
-export { ARTIFACT_TYPE, NB_RPC, NB_URLS } from './rpc-ids.js';
+export {
+  ARTIFACT_TYPE,
+  NB_RPC,
+  NB_URLS,
+  NB_HOSTS,
+  DEFAULT_USER_CONFIG,
+  CHAT_USER_CONFIG,
+  isNotebookHost,
+} from './rpc-ids.js';

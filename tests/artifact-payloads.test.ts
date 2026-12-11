@@ -9,6 +9,7 @@ import {
   buildInfographicPayload,
   buildSlideDeckPayload,
   buildDataTablePayload,
+  buildComicPayload,
   REPORT_TEMPLATES,
 } from '../src/artifact-payloads.js';
 
@@ -170,6 +171,14 @@ describe('buildVideoPayload', () => {
       expect(inner[5]).toBe(code);
     }
   });
+
+  it('should map new video formats (short and whiteboard_animation)', () => {
+    const shortRes = buildVideoPayload(sidsTriple, sidsDouble, { type: 'video', format: 'short', language: 'en' });
+    expect(((shortRes[8] as unknown[])[2] as unknown[])[4]).toBe(4);
+
+    const wbRes = buildVideoPayload(sidsTriple, sidsDouble, { type: 'video', format: 'whiteboard_animation', language: 'en' });
+    expect(((wbRes[8] as unknown[])[2] as unknown[])[4]).toBe(5);
+  });
 });
 
 describe('buildQuizPayload', () => {
@@ -253,8 +262,20 @@ describe('buildInfographicPayload', () => {
     expect(config[5]).toBe(4); // bento_grid
   });
 
-  it('should map all style values', () => {
-    const styles = { sketch_note: 2, professional: 3, bento_grid: 4 } as const;
+  it('should map all 11 style values', () => {
+    const styles = {
+      auto: 1,
+      sketch_note: 2,
+      professional: 3,
+      bento_grid: 4,
+      editorial: 5,
+      instructional: 6,
+      bricks: 7,
+      clay: 8,
+      anime: 9,
+      kawaii: 10,
+      scientific: 11,
+    } as const;
     for (const [name, code] of Object.entries(styles)) {
       const result = buildInfographicPayload(sidsTriple, sidsDouble, {
         type: 'infographic',
@@ -381,5 +402,61 @@ describe('buildArtifactPayload (dispatcher)', () => {
       language: 'en',
     });
     expect(result[2]).toBe(9);
+  });
+
+  it('should dispatch comic type correctly', () => {
+    const result = buildArtifactPayload(sidsTriple, sidsDouble, {
+      type: 'comic',
+      language: 'en',
+    });
+    expect(result[2]).toBe(12);
+    expect(result).toHaveLength(39);
+  });
+});
+
+describe('buildComicPayload', () => {
+  it('should build comic payload at index 38 (field 39) with defaults', () => {
+    const result = buildComicPayload(sidsTriple, sidsDouble, {
+      type: 'comic',
+      language: 'en',
+    });
+    expect(result[0]).toBeNull();
+    expect(result[2]).toBe(12);
+    expect(result[3]).toEqual(sidsTriple);
+    expect(result[38]).toEqual([[null, 'en', 6, null, null, null, null, null]]);
+  });
+
+  it('should map instructions, style, orientation, and length', () => {
+    const result = buildComicPayload(sidsTriple, sidsDouble, {
+      type: 'comic',
+      language: 'zh',
+      instructions: 'Explain quantum computing as a sci-fi story',
+      style: 'fantasy',
+      orientation: 'portrait',
+      length: 'long',
+    });
+    const config = (result[38] as unknown[][])[0] as unknown[];
+    expect(config[0]).toBe('Explain quantum computing as a sci-fi story');
+    expect(config[1]).toBe('zh');
+    expect(config[2]).toBe(3); // fantasy
+    expect(config[6]).toBe(true); // portrait
+    expect(config[7]).toBe(3); // long
+  });
+
+  it('should map all comic styles and landscape orientation', () => {
+    const styles = { default: 6, watercolor: 1, kawaii: 2, fantasy: 3 } as const;
+    for (const [name, code] of Object.entries(styles)) {
+      const result = buildComicPayload(sidsTriple, sidsDouble, {
+        type: 'comic',
+        language: 'en',
+        style: name as keyof typeof styles,
+        orientation: 'landscape',
+        length: 'one_page',
+      });
+      const config = (result[38] as unknown[][])[0] as unknown[];
+      expect(config[2]).toBe(code);
+      expect(config[6]).toBe(false);
+      expect(config[7]).toBe(1);
+    }
   });
 });

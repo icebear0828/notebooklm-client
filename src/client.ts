@@ -9,10 +9,11 @@
  *   - 'auto':             Best available non-browser transport
  */
 
+import { randomUUID } from 'node:crypto';
 import { type Page } from 'puppeteer-core';
 import { SessionError, UserDisplayableError } from './errors.js';
 import { jitteredIncrement } from './utils/humanize.js';
-import { NB_URLS } from './rpc-ids.js';
+import { NB_URLS, CHAT_USER_CONFIG } from './rpc-ids.js';
 import { loadNbRpcIds } from './rpc-config.js';
 import { BrowserTransport } from './transport-browser.js';
 import { detectBestTier, createTransport, TIER_LABELS } from './transport-resolver.js';
@@ -32,6 +33,7 @@ import {
   runInfographic as _runInfographic,
   runSlideDeck as _runSlideDeck,
   runDataTable as _runDataTable,
+  runComic as _runComic,
 } from './workflows.js';
 import type {
   NotebookSession,
@@ -40,6 +42,9 @@ import type {
   StudioConfig,
   AccountInfo,
   QuotaInfo,
+  QuotaSummary,
+  ModelOptionsResult,
+  ToolsetPreference,
   SourceInfo,
   ArtifactInfo,
   AudioOverviewOptions,
@@ -52,6 +57,7 @@ import type {
   AnalyzeResult,
   ChatOptions,
   ChatResult,
+  SendChatOptions,
   WorkflowProgress,
   BrowserLaunchOptions,
   ResearchResult,
@@ -69,6 +75,8 @@ import type {
   SlideDeckResult,
   DataTableOptions,
   DataTableResult,
+  ComicOptions,
+  ComicResult,
   ChatWithCitationsResult,
 } from './types.js';
 
@@ -295,8 +303,13 @@ export class NotebookClient {
     }
   }
 
-  async callChatStream(notebookId: string, message: string, sourceIds: string[]): Promise<string> {
-    return this.callChatStreamWithState(this.getChatState(notebookId), notebookId, message, sourceIds);
+  async callChatStream(
+    notebookId: string,
+    message: string,
+    sourceIds: string[],
+    options?: SendChatOptions,
+  ): Promise<string> {
+    return this.callChatStreamWithState(this.getChatState(notebookId), notebookId, message, sourceIds, options);
   }
 
   private async callChatStreamWithState(
@@ -304,6 +317,7 @@ export class NotebookClient {
     notebookId: string,
     message: string,
     sourceIds: string[],
+    options?: SendChatOptions,
   ): Promise<string> {
     if (!this.transport) throw new SessionError('Not connected');
 
@@ -316,17 +330,21 @@ export class NotebookClient {
     // first turn causes the server to accept the message but not write it to
     // the notebook's visible chat thread on follow-ups.
     const history = state.history.length > 0 ? state.history : null;
+    const questionId = options?.questionId ?? randomUUID();
+    const modelOption = options?.modelOption ?? null;
+    // Field 9 (index 8) is the request origin enum (1 = user chat input), NOT a turn counter.
+    const origin = options?.origin ?? 1;
 
     const innerPayload = [
       sourceIdArrays,
       message,
       history,
-      [2, null, [1], [1]],
+      [...CHAT_USER_CONFIG],
       state.threadId || null,
-      null,
-      null,
+      questionId,
+      modelOption,
       notebookId,
-      state.turnCounter + 1,
+      origin,
     ];
 
     const doCall = (): Promise<string> =>
@@ -532,6 +550,30 @@ export class NotebookClient {
     return this.getAccountInfo();
   }
 
+  async getQuotaSummary(): Promise<QuotaSummary> {
+    return api.getQuotaSummary(this.rpc);
+  }
+
+  async listModelOptions(): Promise<ModelOptionsResult> {
+    return api.listModelOptions(this.rpc);
+  }
+
+  async listNotebookToolsets(notebookId: string): Promise<ToolsetPreference[]> {
+    return api.listNotebookToolsets(this.rpc, notebookId);
+  }
+
+  async setNotebookToolsetEnabled(notebookId: string, toolsetIdOrName: string, enabled: boolean): Promise<void> {
+    return api.setNotebookToolsetEnabled(this.rpc, notebookId, toolsetIdOrName, enabled);
+  }
+
+  async setNotebookWebSearch(notebookId: string, enabled: boolean): Promise<ToolsetPreference> {
+    return api.setNotebookWebSearch(this.rpc, notebookId, enabled);
+  }
+
+  async listToolsetPreferences(): Promise<ToolsetPreference[]> {
+    return api.listToolsetPreferences(this.rpc);
+  }
+
   async downloadAudio(downloadUrl: string, outputDir: string): Promise<string> {
     const page = this.getActivePage();
     if (page) {
@@ -541,24 +583,34 @@ export class NotebookClient {
     return downloadFileHttp({ session, proxy: this.proxy }, downloadUrl, outputDir, `audio_${Date.now()}.mp4`);
   }
 
-  async sendChat(notebookId: string, message: string, sourceIds: string[]): Promise<{ text: string; threadId: string }> {
+  async sendChat(
+    notebookId: string,
+    message: string,
+    sourceIds: string[],
+    options?: SendChatOptions,
+  ): Promise<{ text: string; thinking?: string; threadId: string }> {
     return this.enqueueChat(notebookId, async () => {
       const state = await this.ensureChatThread(notebookId);
       const result = await api.sendChat(
-        (id, text, sources) => this.callChatStreamWithState(state, id, text, sources),
-        notebookId, message, sourceIds,
+        (id, text, sources, opts) => this.callChatStreamWithState(state, id, text, sources, opts),
+        notebookId, message, sourceIds, options,
       );
       this.recordChatTurn(state, message, result.text, result.threadId);
       return result;
     });
   }
 
-  async sendChatWithCitations(notebookId: string, message: string, sourceIds: string[]): Promise<ChatWithCitationsResult> {
+  async sendChatWithCitations(
+    notebookId: string,
+    message: string,
+    sourceIds: string[],
+    options?: SendChatOptions,
+  ): Promise<ChatWithCitationsResult> {
     return this.enqueueChat(notebookId, async () => {
       const state = await this.ensureChatThread(notebookId);
       const result = await api.sendChatWithCitations(
-        (id, text, sources) => this.callChatStreamWithState(state, id, text, sources),
-        notebookId, message, sourceIds,
+        (id, text, sources, opts) => this.callChatStreamWithState(state, id, text, sources, opts),
+        notebookId, message, sourceIds, options,
       );
       this.recordChatTurn(state, message, result.text, result.threadId);
       return result;
@@ -656,7 +708,8 @@ export class NotebookClient {
     if (!this.activeNotebookId) throw new Error('No active notebook. Create or open one first.');
     const detail = await this.getNotebookDetail(this.activeNotebookId);
     const sourceIds = detail.sources.map((s) => s.id);
-    const { text } = await this.sendChat(this.activeNotebookId, options.message, sourceIds);
+    const chatOpts = options.modelOption ? { modelOption: options.modelOption } : undefined;
+    const { text } = await this.sendChat(this.activeNotebookId, options.message, sourceIds, chatOpts);
     return { response: text };
   }
 
@@ -700,5 +753,9 @@ export class NotebookClient {
 
   async runDataTable(options: DataTableOptions, onProgress?: (p: WorkflowProgress) => void): Promise<DataTableResult> {
     return _runDataTable(this, options, onProgress);
+  }
+
+  async runComic(options: ComicOptions, onProgress?: (p: WorkflowProgress) => void): Promise<ComicResult> {
+    return _runComic(this, options, onProgress);
   }
 }

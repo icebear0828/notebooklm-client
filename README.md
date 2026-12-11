@@ -116,7 +116,11 @@ npx notebooklm diagnose
 | `list` | List all notebooks |
 | `detail <id>` | Show notebook title and sources |
 | `source add <id>` | Add a source (`--file` / `--url` / `--text`) to an existing notebook |
-| `chat <id> --question "..."` | Chat with a notebook |
+| `chat <id> --question "..."` | Chat with a notebook (`--model`, `--with-citations`) |
+| `models` | List available chat model options |
+| `quota` | Show AI usage quota summary (current & weekly % + reset times) |
+| `toolsets <id>` | List connected apps & toolset toggles (including Web search) |
+| `web-search <id> <on\|off>` | Toggle Web search grounding on or off for a notebook |
 | `audio` | Generate audio podcast |
 | `report` | Generate a report (briefing doc, study guide, blog post, custom) |
 | `video` | Generate a video overview |
@@ -125,6 +129,7 @@ npx notebooklm diagnose
 | `infographic` | Generate an infographic |
 | `slides` | Generate a slide deck |
 | `data-table` | Generate a data table |
+| `comic` | Generate a comic (Nano Banana 3) |
 | `analyze` | Analyze content with a question |
 | `diagnose` | Generate diagnostic report for troubleshooting |
 | `skill install` | Install AI agent skill (Claude Code / Codex) |
@@ -164,7 +169,7 @@ npx notebooklm diagnose
 
 ```
   -o, --output <dir>       Output directory (required)
-  --format <fmt>           explainer | brief | cinematic
+  --format <fmt>           explainer | brief | cinematic | short | whiteboard_animation
   --style <s>              auto | classic | whiteboard | kawaii | anime | watercolor | retro_print
   --instructions <text>    Custom instructions
   -l, --language <lang>    Output language (default: en)
@@ -186,7 +191,7 @@ npx notebooklm diagnose
   --instructions <text>    Custom instructions
   --orientation <o>        landscape | portrait | square
   --detail <d>             concise | standard | detailed
-  --style <s>              sketch_note | professional | bento_grid
+  --style <s>              auto | sketch_note | professional | bento_grid | editorial | instructional | bricks | clay | anime | kawaii | scientific
   -l, --language <lang>    Output language (default: en)
 ```
 
@@ -205,6 +210,17 @@ npx notebooklm diagnose
 ```
   -o, --output <dir>       Output directory (required)
   --instructions <text>    Custom instructions (describe desired table structure)
+  -l, --language <lang>    Output language (default: en)
+```
+
+### `comic` options
+
+```
+  -o, --output <dir>       Output directory (required)
+  --instructions <text>    Custom instructions / topic focus
+  --style <s>              default | watercolor | kawaii | fantasy
+  --orientation <o>        landscape | portrait
+  --length <len>           one_page | medium | long
   -l, --language <lang>    Output language (default: en)
 ```
 
@@ -476,7 +492,11 @@ npx notebooklm diagnose
 | `list` | 列出所有笔记本 |
 | `detail <id>` | 显示笔记本标题和来源 |
 | `source add <id>` | 向已有笔记本添加来源（`--file` / `--url` / `--text`） |
-| `chat <id> --question "..."` | 与笔记本对话 |
+| `chat <id> --question "..."` | 与笔记本对话（支持 `--model`、`--with-citations`） |
+| `models` | 列出服务端可用的对话模型选项 |
+| `quota` | 查看 AI 用量配额汇总（当前/周百分比与重置时间） |
+| `toolsets <id>` | 列出笔记本的已连接应用与工具开关（含网页搜索） |
+| `web-search <id> <on\|off>` | 开关单个笔记本的网页搜索能力 |
 | `audio` | 生成音频播客 |
 | `report` | 生成报告（简报、学习指南、博客、自定义） |
 | `video` | 生成视频概览 |
@@ -485,6 +505,7 @@ npx notebooklm diagnose
 | `infographic` | 生成信息图 |
 | `slides` | 生成幻灯片 |
 | `data-table` | 生成数据表 |
+| `comic` | 生成漫画（Nano Banana 3） |
 | `analyze` | 分析内容并回答问题 |
 | `diagnose` | 生成诊断报告（用于提交 issue） |
 | `skill install` | 安装 AI agent skill（Claude Code / Codex） |
@@ -524,7 +545,7 @@ npx notebooklm diagnose
 
 ```
   -o, --output <dir>       输出目录（必填）
-  --format <fmt>           explainer | brief | cinematic
+  --format <fmt>           explainer | brief | cinematic | short | whiteboard_animation
   --style <s>              auto | classic | whiteboard | kawaii | anime | watercolor | retro_print
   --instructions <text>    自定义指令
   -l, --language <lang>    输出语言（默认 en）
@@ -546,7 +567,7 @@ npx notebooklm diagnose
   --instructions <text>    自定义指令
   --orientation <o>        landscape | portrait | square
   --detail <d>             concise | standard | detailed
-  --style <s>              sketch_note | professional | bento_grid
+  --style <s>              auto | sketch_note | professional | bento_grid | editorial | instructional | bricks | clay | anime | kawaii | scientific
   -l, --language <lang>    输出语言（默认 en）
 ```
 
@@ -565,6 +586,17 @@ npx notebooklm diagnose
 ```
   -o, --output <dir>       输出目录（必填）
   --instructions <text>    自定义指令（描述期望的表格结构）
+  -l, --language <lang>    输出语言（默认 en）
+```
+
+### `comic` 选项
+
+```
+  -o, --output <dir>       输出目录（必填）
+  --instructions <text>    自定义指令/漫画主题
+  --style <s>              default | watercolor | kawaii | fantasy
+  --orientation <o>        landscape | portrait
+  --length <len>           one_page | medium | long
   -l, --language <lang>    输出语言（默认 en）
 ```
 

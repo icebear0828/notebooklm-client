@@ -9,6 +9,7 @@
  */
 
 import { SessionError } from './errors.js';
+import { NB_URLS } from './rpc-ids.js';
 import type { Transport, TransportRequest } from './transport.js';
 import type { NotebookRpcSession } from './types.js';
 
@@ -181,8 +182,8 @@ export class TlsClientTransport implements Transport {
       'Content-Length': String(contentLength),
       'User-Agent': ua,
       'Cookie': this.session.cookies,
-      'Origin': 'https://notebooklm.google.com',
-      'Referer': 'https://notebooklm.google.com/',
+      'Origin': NB_URLS.BASE,
+      'Referer': NB_URLS.DASHBOARD,
       'Accept': '*/*',
       'Accept-Language': 'en-US,en;q=0.9',
       'Sec-Ch-Ua': '"Chromium";v="131", "Not_A Brand";v="24"',
